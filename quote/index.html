@@ -75,7 +75,7 @@ label.lb{font-size:13px;color:var(--mu)}
       <input type="text" id="gAddr" placeholder="地址">
       <input type="text" id="gTel" placeholder="電話 TEL">
       <input type="text" id="gFax" placeholder="傳真 FAX（可留空）">
-      <input type="text" id="gSales" placeholder="業務（留空則沿用原檔）">
+      <input type="text" id="gSales" placeholder="業務">
       <button class="btn bp" id="grpSave">儲存組別</button>
       <button class="btn bs" id="grpCancel">取消</button>
     </div>
@@ -98,12 +98,14 @@ label.lb{font-size:13px;color:var(--mu)}
 'use strict';
 // ───── 公司組別（存在本機瀏覽器） ─────
 const LS_GROUPS = 'quote.companyGroups', LS_SEL = 'quote.companySel';
-const DEFAULT_GROUPS = [{ id: 'g1', name: '龍冶股份有限公司', addr: '桃園市龍潭區工五路250號', tel: '03-4708880', fax: '03-4703588' }];
+const DEFAULT_GROUPS = [{ id: 'g1', name: '龍冶股份有限公司', addr: '桃園市龍潭區工五路250號', tel: '03-4708880', fax: '03-4703588', sales: '許佳惠' }];
 function lsGet(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
 function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* 無法儲存時仍可使用 */ } }
 
 let groups = lsGet(LS_GROUPS, null);
 if (!Array.isArray(groups) || !groups.length) groups = DEFAULT_GROUPS.slice();
+// 舊版存下的組別還沒有業務欄位：補上原檔的業務姓名
+groups.forEach(g => { if (g.sales === undefined) g.sales = DEFAULT_GROUPS[0].sales; });
 let selId = lsGet(LS_SEL, groups[0].id);
 if (!groups.some(g => g.id === selId)) selId = groups[0].id;
 let editingId = null;
