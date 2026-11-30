@@ -75,6 +75,7 @@ label.lb{font-size:13px;color:var(--mu)}
       <input type="text" id="gAddr" placeholder="地址">
       <input type="text" id="gTel" placeholder="電話 TEL">
       <input type="text" id="gFax" placeholder="傳真 FAX（可留空）">
+      <input type="text" id="gSales" placeholder="業務（留空則沿用原檔）">
       <button class="btn bp" id="grpSave">儲存組別</button>
       <button class="btn bs" id="grpCancel">取消</button>
     </div>
@@ -120,6 +121,7 @@ function openForm(g) {
   editingId = g ? g.id : null;
   $('gName').value = g ? g.name : ''; $('gAddr').value = g ? g.addr : '';
   $('gTel').value = g ? g.tel : ''; $('gFax').value = g ? (g.fax || '') : '';
+  $('gSales').value = g ? (g.sales || '') : '';
   $('grpForm').classList.add('on'); $('gName').focus();
 }
 $('grpSel').onchange = () => { selId = $('grpSel').value; lsSet(LS_SEL, selId); render(); };
@@ -127,7 +129,7 @@ $('grpEdit').onclick = () => openForm(curGroup());
 $('grpNew').onclick = () => openForm(null);
 $('grpCancel').onclick = () => $('grpForm').classList.remove('on');
 $('grpSave').onclick = () => {
-  const g = { name: $('gName').value.trim(), addr: $('gAddr').value.trim(), tel: $('gTel').value.trim(), fax: $('gFax').value.trim() };
+  const g = { name: $('gName').value.trim(), addr: $('gAddr').value.trim(), tel: $('gTel').value.trim(), fax: $('gFax').value.trim(), sales: $('gSales').value.trim() };
   if (!g.name) { $('gName').focus(); return; }
   if (editingId) Object.assign(groups.find(x => x.id === editingId), g);
   else { g.id = 'g' + Date.now(); groups.push(g); selId = g.id; }
@@ -240,7 +242,7 @@ function render() {
     <tr><td colspan="2" class="b big">合計金額</td><td class="b r big"${E}>${nf(p.sum, 0)}</td><td class="b big">營&nbsp;&nbsp;業&nbsp;&nbsp;稅</td><td class="b r big"${E}>${nf(p.tax, 0)}</td><td class="b"></td><td class="b big">總計金額</td><td class="b r big"${E}>${nf(p.total, 0)}</td></tr>
     <tr><td colspan="2" class="b">單據備註</td><td colspan="6" class="b note"${E}>${esc(p.note)}</td></tr>
     <tr><td colspan="8" class="sm"></td></tr>
-    <tr><td colspan="2" class="sm">審核:</td><td class="sm">經辦:</td><td class="sm">會計:</td><td class="sm"></td><td class="sm">業務:</td><td class="sm"${E}>${esc(p.sales)}</td><td class="sm">簽收:</td></tr>
+    <tr><td colspan="2" class="sm">審核:</td><td class="sm">經辦:</td><td class="sm">會計:</td><td class="sm"></td><td class="sm">業務:</td><td class="sm"${E}>${esc(g.sales || p.sales)}</td><td class="sm">簽收:</td></tr>
   </table></div>`;
 }
 

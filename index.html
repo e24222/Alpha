@@ -25,7 +25,9 @@ h1 { font-size: 1.8rem; font-weight: 800; }
 p  { font-size: 0.9rem; opacity: 0.6; margin-top: 4px; }
 .header { text-align: center; margin-bottom: 8px; }
 
-.grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; width: 100%; max-width: 520px; }
+.section { width: 100%; max-width: 520px; }
+.sec-title { font-size: 0.9rem; font-weight: 700; opacity: 0.75; margin: 8px 0 10px 4px; letter-spacing: 1px; }
+.grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; width: 100%; }
 
 .card {
   background: rgba(255,255,255,0.08);
@@ -96,41 +98,49 @@ p  { font-size: 0.9rem; opacity: 0.6; margin-top: 4px; }
     <p>請選擇要使用的系統</p>
   </div>
 
-  <div class="grid">
-    <div class="card" onclick="openSystem('模具清冊管理', 'mold/index.html')">
-      <div class="icon">🔧</div>
-      <div class="name">模具清冊管理</div>
-      <div class="desc">模具資料管理與追蹤</div>
+  <div class="section">
+    <div class="sec-title">📦 出貨・業務</div>
+    <div class="grid">
+      <div class="card" onclick="openSystem('新航快遞標籤列印', 'label/index.html')">
+        <div class="icon">🏷️</div>
+        <div class="name">新航快遞標籤列印</div>
+        <div class="desc">標籤填寫與列印管理</div>
+      </div>
+      <div class="card" onclick="openSystem('送貨路線規劃', 'delivery/index.html')">
+        <div class="icon">🚛</div>
+        <div class="name">送貨路線規劃</div>
+        <div class="desc">路線規劃與導航列印</div>
+      </div>
+      <div class="card" onclick="openSystem('報價單製作', 'quote/index.html')">
+        <div class="icon">📄</div>
+        <div class="name">報價單製作</div>
+        <div class="desc">匯入系統報價單，轉格式列印</div>
+      </div>
     </div>
-    <div class="card" onclick="openSystem('新航快遞標籤列印', 'label/index.html')">
-      <div class="icon">🏷️</div>
-      <div class="name">新航快遞標籤列印</div>
-      <div class="desc">標籤填寫與列印管理</div>
-    </div>
-    <div class="card" onclick="openSystem('送貨路線規劃', 'delivery/index.html')">
-      <div class="icon">🚛</div>
-      <div class="name">送貨路線規劃</div>
-      <div class="desc">路線規劃與導航列印</div>
-    </div>
-    <div class="card" onclick="openSystem('客訴管理系統', 'complaint/index.html')">
-      <div class="icon">📋</div>
-      <div class="name">客訴管理系統</div>
-      <div class="desc">客訴記錄與追蹤管理</div>
-    </div>
-    <a class="card" href="inspection/index.html">
-      <div class="icon">🔍</div>
-      <div class="name">首件檢驗記錄</div>
-      <div class="desc">首件檢驗紀錄與查詢</div>
-    </a>
-    <div class="card" onclick="openSystem('模具通報管理', 'moldreport/index.html')">
-      <div class="icon">🛠️</div>
-      <div class="name">模具通報管理</div>
-      <div class="desc">廠商模具送修通報與維修進度</div>
-    </div>
-    <div class="card" onclick="openSystem('報價單製作', 'quote/index.html')">
-      <div class="icon">📄</div>
-      <div class="name">報價單製作</div>
-      <div class="desc">匯入系統報價單，轉格式列印</div>
+  </div>
+  <div class="section">
+    <div class="sec-title">🏭 生產・品管</div>
+    <div class="grid">
+      <div class="card" onclick="openSystem('模具清冊管理', 'mold/index.html')">
+        <div class="icon">🔧</div>
+        <div class="name">模具清冊管理</div>
+        <div class="desc">模具資料管理與追蹤</div>
+      </div>
+      <div class="card" onclick="openSystem('客訴管理系統', 'complaint/index.html')">
+        <div class="icon">📋</div>
+        <div class="name">客訴管理系統</div>
+        <div class="desc">客訴記錄與追蹤管理</div>
+      </div>
+      <a class="card" href="inspection/index.html">
+        <div class="icon">🔍</div>
+        <div class="name">首件檢驗記錄</div>
+        <div class="desc">首件檢驗紀錄與查詢</div>
+      </a>
+      <div class="card" onclick="openSystem('模具通報管理', 'moldreport/index.html')">
+        <div class="icon">🛠️</div>
+        <div class="name">模具通報管理</div>
+        <div class="desc">廠商模具送修通報與維修進度</div>
+      </div>
     </div>
   </div>
 </div>
