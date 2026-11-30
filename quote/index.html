@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>報價單製作 — 龍冶</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--pri:#2563eb;--pri-d:#1d4ed8;--bg:#f1f5f9;--bdr:#e2e8f0;--tx:#1e293b;--mu:#64748b;--err:#dc2626}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','微軟正黑體',sans-serif;background:var(--bg);color:var(--tx);min-height:100vh}
+.topbar{background:#0f172a;color:#fff;padding:12px 20px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.topbar a{color:#93c5fd;text-decoration:none;font-size:13px}
+.topbar h1{font-size:16px;font-weight:700}
+.wrap{max-width:1200px;margin:0 auto;padding:16px}
+.panel{background:#fff;border:1px solid var(--bdr);border-radius:12px;padding:14px 16px;margin-bottom:14px;display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.btn{display:inline-flex;align-items:center;gap:5px;padding:8px 14px;border-radius:8px;border:none;cursor:pointer;font-size:14px;font-weight:600;font-family:inherit}
+.bp{background:var(--pri);color:#fff}.bp:hover{background:var(--pri-d)}
+.bs{background:var(--bdr);color:var(--tx)}.bs:hover{background:#cbd5e1}
+.bd{background:var(--err);color:#fff}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+select,input[type=text]{padding:7px 10px;border:1px solid var(--bdr);border-radius:8px;font-size:14px;font-family:inherit}
+label.lb{font-size:13px;color:var(--mu)}
+.drop{flex:1;min-width:240px;border:2px dashed #94a3b8;border-radius:10px;padding:14px;text-align:center;color:var(--mu);font-size:14px;cursor:pointer}
+.drop.over{border-color:var(--pri);background:#eff6ff;color:var(--pri)}
+.msg{font-size:13px;color:var(--mu)}
+.msg.err{color:var(--err)}
+.grp-form{display:none;width:100%;gap:8px;flex-wrap:wrap;align-items:center;border-top:1px solid var(--bdr);padding-top:12px}
+.grp-form.on{display:flex}
+.grp-form input{flex:1;min-width:160px}
+.hint{font-size:12px;color:var(--mu);margin:-6px 0 10px 4px}
+.paper-wrap{overflow-x:auto;background:#cbd5e1;border-radius:12px;padding:16px}
+.empty{text-align:center;color:var(--mu);padding:60px 0;background:#fff;border-radius:8px}
+
+/* ───── 報價單（依「金蘭」修改版） A4 橫向 ───── */
+.sheet{background:#fff;width:277mm;margin:0 auto;padding:8mm 6mm;font-family:'新細明體','PMingLiU','微軟正黑體',serif;color:#000;font-size:12pt}
+.sheet table{width:100%;border-collapse:collapse;table-layout:fixed}
+.sheet td{padding:1px 4px;vertical-align:middle;white-space:nowrap;overflow:hidden;height:25.5pt;line-height:1.15}
+.sheet .bd td.b,.sheet td.b{border:1px solid #000}
+.sheet .r{text-align:right}.sheet .c{text-align:center}
+.sheet .big{font-size:16pt;font-weight:700}
+.sheet .hdr{height:23.25pt}
+.sheet .addr{height:18pt}
+.sheet .sm{height:14.25pt}
+.sheet .wrap-t{white-space:normal}
+.sheet .note{font-size:20pt;height:54pt;white-space:normal}
+.sheet [contenteditable]:focus{outline:2px solid #60a5fa;outline-offset:-2px}
+
+@media print{
+  @page{size:A4 landscape;margin:6mm}
+  body{background:#fff}
+  .no-print{display:none!important}
+  .wrap{padding:0;max-width:none}
+  .paper-wrap{background:none;padding:0;overflow:visible}
+  .sheet{width:auto;padding:0;margin:0}
+}
+@media (max-width:600px){.wrap{padding:10px}.panel{padding:12px}}
+</style>
+</head>
+<body>
+<div class="topbar no-print">
+  <a href="../index.html">← 回首頁</a>
+  <h1>📄 報價單製作</h1>
+</div>
+
+<div class="wrap">
+  <div class="panel no-print">
+    <label class="lb" for="grpSel">公司組別</label>
+    <select id="grpSel"></select>
+    <button class="btn bs" id="grpEdit">編輯</button>
+    <button class="btn bs" id="grpNew">＋ 新增組別</button>
+    <button class="btn bd" id="grpDel">刪除</button>
+    <div class="grp-form" id="grpForm">
+      <input type="text" id="gName" placeholder="公司名稱">
+      <input type="text" id="gAddr" placeholder="地址">
+      <input type="text" id="gTel" placeholder="電話 TEL">
+      <input type="text" id="gFax" placeholder="傳真 FAX（可留空）">
+      <button class="btn bp" id="grpSave">儲存組別</button>
+      <button class="btn bs" id="grpCancel">取消</button>
+    </div>
+  </div>
+
+  <div class="panel no-print">
+    <div class="drop" id="drop">把系統導出的報價單 .xls 拖到這裡，或<b>點這裡選擇檔案</b></div>
+    <input type="file" id="file" accept=".xls,.xlsx" hidden>
+    <button class="btn bp" id="printBtn" disabled>🖨️ 列印</button>
+    <div class="msg" id="msg"></div>
+  </div>
+  <div class="hint no-print">匯入後若要微調文字，可直接點報價單上的內容修改，再按列印。</div>
+
+  <div class="paper-wrap">
+    <div id="out"><div class="empty">尚未匯入檔案</div></div>
+  </div>
+</div>
+
+<script>
+'use strict';
+// ───── 公司組別（存在本機瀏覽器） ─────
+const LS_GROUPS = 'quote.companyGroups', LS_SEL = 'quote.companySel';
+const DEFAULT_GROUPS = [{ id: 'g1', name: '龍冶股份有限公司', addr: '桃園市龍潭區工五路250號', tel: '03-4708880', fax: '03-4703588' }];
+function lsGet(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
+function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* 無法儲存時仍可使用 */ } }
+
+let groups = lsGet(LS_GROUPS, null);
+if (!Array.isArray(groups) || !groups.length) groups = DEFAULT_GROUPS.slice();
+let selId = lsGet(LS_SEL, groups[0].id);
+if (!groups.some(g => g.id === selId)) selId = groups[0].id;
+let editingId = null;
+let parsed = null;
+
+const $ = id => document.getElementById(id);
+const curGroup = () => groups.find(g => g.id === selId) || groups[0];
+
+function renderGroups() {
+  $('grpSel').innerHTML = groups.map(g => `<option value="${g.id}">${esc(g.name)}</option>`).join('');
+  $('grpSel').value = selId;
+  $('grpDel').disabled = groups.length <= 1;
+}
+function openForm(g) {
+  editingId = g ? g.id : null;
+  $('gName').value = g ? g.name : ''; $('gAddr').value = g ? g.addr : '';
+  $('gTel').value = g ? g.tel : ''; $('gFax').value = g ? (g.fax || '') : '';
+  $('grpForm').classList.add('on'); $('gName').focus();
+}
+$('grpSel').onchange = () => { selId = $('grpSel').value; lsSet(LS_SEL, selId); render(); };
+$('grpEdit').onclick = () => openForm(curGroup());
+$('grpNew').onclick = () => openForm(null);
+$('grpCancel').onclick = () => $('grpForm').classList.remove('on');
+$('grpSave').onclick = () => {
+  const g = { name: $('gName').value.trim(), addr: $('gAddr').value.trim(), tel: $('gTel').value.trim(), fax: $('gFax').value.trim() };
+  if (!g.name) { $('gName').focus(); return; }
+  if (editingId) Object.assign(groups.find(x => x.id === editingId), g);
+  else { g.id = 'g' + Date.now(); groups.push(g); selId = g.id; }
+  lsSet(LS_GROUPS, groups); lsSet(LS_SEL, selId);
+  $('grpForm').classList.remove('on'); renderGroups(); render();
+};
+$('grpDel').onclick = () => {
+  if (groups.length <= 1) return;
+  const g = curGroup();
+  if (!confirm(`確定刪除組別「${g.name}」？`)) return;
+  groups = groups.filter(x => x.id !== g.id); selId = groups[0].id;
+  lsSet(LS_GROUPS, groups); lsSet(LS_SEL, selId); renderGroups(); render();
+};
+
+// ───── 匯入檔案 ─────
+const drop = $('drop'), fileIn = $('file');
+drop.onclick = () => fileIn.click();
+fileIn.onchange = () => { if (fileIn.files[0]) load(fileIn.files[0]); fileIn.value = ''; };
+drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+drop.ondragleave = () => drop.classList.remove('over');
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) load(e.dataTransfer.files[0]); };
+
+function setMsg(t, err) { $('msg').textContent = t; $('msg').className = 'msg' + (err ? ' err' : ''); }
+
+async function load(file) {
+  try {
+    const wb = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: false });
+    parsed = parseSheet(wb.Sheets[wb.SheetNames[0]]);
+    setMsg(`已匯入：${file.name}（${parsed.items.length} 筆品項）`);
+    $('printBtn').disabled = false;
+    render();
+  } catch (e) {
+    console.error(e); parsed = null; $('printBtn').disabled = true;
+    setMsg('讀取失敗：' + e.message, true);
+    $('out').innerHTML = '<div class="empty">尚未匯入檔案</div>';
+  }
+}
+
+// 依原版欄位位置讀取（A~H 欄），以欄位標題定位列，不受品項數影響
+function parseSheet(ws) {
+  const range = XLSX.utils.decode_range(ws['!ref']);
+  const rows = [];
+  for (let r = range.s.r; r <= range.e.r; r++) {
+    const row = [];
+    for (let c = 0; c < 8; c++) { const cell = ws[XLSX.utils.encode_cell({ r, c })]; row.push(cell ? cell.v : ''); }
+    rows.push(row);
+  }
+  const t = v => String(v == null ? '' : v).trim();
+  const find = (label, col = 0) => rows.findIndex(r => t(r[col]).replace(/\s/g, '') === label);
+  const need = label => { const i = find(label); if (i < 0) throw new Error(`找不到「${label}」欄位，請確認是系統導出的報價單`); return i; };
+  const rName = need('客戶名稱'), rTax = need('客戶統編'), rTel = need('電話號碼'), rAddr = need('送貨地址');
+  const rHead = need('序'), rTotal = need('合計金額'), rNote = find('單據備註'), rSign = rows.findIndex(r => t(r[0]).startsWith('審核'));
+  const pageRow = rows.slice(0, rName).find(r => /第.*頁/.test(t(r[7])));
+
+  const items = [];
+  for (let r = rHead + 1; r < rTotal; r++) {
+    const x = rows[r];
+    if (x.every(v => t(v) === '')) continue;
+    if (t(x[2]) === '以下空白' && x.filter(v => t(v) !== '').length === 1) continue;
+    items.push(x);
+  }
+  return {
+    page: pageRow ? t(pageRow[7]) : '第 1 頁,共 1 頁',
+    custName: rows[rName][2], custNo: rows[rName][4], date: rows[rName][6],
+    taxId: rows[rTax][2], contact: rows[rTax][4], docNo: rows[rTax][6],
+    tel: rows[rTel][2], fax: rows[rTel][4], cur: rows[rTel][6], rate: rows[rTel][7],
+    addr: rows[rAddr][2], valid: rows[rAddr][7],
+    items,
+    sum: rows[rTotal][2], tax: rows[rTotal][4], total: rows[rTotal][7],
+    note: rNote >= 0 ? rows[rNote][2] : '',
+    sales: rSign >= 0 ? rows[rSign][6] : ''
+  };
+}
+
+// ───── 數字格式（與原版 Excel 相同） ─────
+function nf(v, d) {
+  if (v === '' || v == null) return '';
+  const n = typeof v === 'number' ? v : Number(String(v).replace(/,/g, ''));
+  if (!isFinite(n)) return esc(v);
+  return n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+}
+function esc(v) { return String(v == null ? '' : v).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch])); }
+
+// ───── 產生報價單（依「金蘭」修改版的版面） ─────
+const COLW = [1353, 6912, 7460, 5668, 3657, 4644, 4388, 4790];
+function render() {
+  if (!parsed) return;
+  const p = parsed, g = curGroup(), tot = COLW.reduce((a, b) => a + b, 0);
+  const cols = COLW.map(w => `<col style="width:${(w / tot * 100).toFixed(3)}%">`).join('');
+  const E = ' contenteditable="true"';
+  const itemRows = p.items.map(x => `<tr>
+      <td class="b c big"${E}>${esc(x[0])}</td><td class="b big"${E}>${esc(x[1])}</td><td class="b big wrap-t"${E}>${esc(x[2])}</td>
+      <td class="b r big"${E}>${nf(x[3], 2)}</td><td class="b c big"${E}>${esc(x[4])}</td><td class="b c big"${E}>${nf(x[5], 3)}</td>
+      <td class="b r big"${E}>${nf(x[6], 0)}</td><td class="b big wrap-t"${E}>${esc(x[7])}</td></tr>`).join('');
+  // 品項區至少 4 列（品項 + 以下空白 + 空白列），與修改版相同
+  const fill = Math.max(4 - p.items.length - 1, 0);
+  const blank = '<tr>' + '<td class="b"></td>'.repeat(8) + '</tr>';
+  $('out').innerHTML = `<div class="sheet"><table>${cols}
+    <tr class="hdr"><td colspan="4" class="big hdr"${E}>${esc(g.name)}</td><td></td><td></td><td colspan="2" class="big hdr">客 戶 報 價 單</td></tr>
+    <tr><td colspan="4" class="addr"${E}>${esc(g.addr)}</td><td></td><td></td><td></td><td></td></tr>
+    <tr><td colspan="2" class="sm">TEL:</td><td class="sm"${E}>${esc(g.tel)}</td><td class="sm c">${g.fax ? 'FAX:' : ''}</td><td colspan="3" class="sm"${E}>${esc(g.fax || '')}</td><td class="sm c">${esc(p.page)}</td></tr>
+    <tr><td colspan="2" class="b">客戶名稱</td><td class="b"${E}>${esc(p.custName)}</td><td class="b">客戶編號</td><td class="b"${E}>${esc(p.custNo)}</td><td class="b">單據日期</td><td colspan="2" class="b"${E}>${esc(p.date)}</td></tr>
+    <tr><td colspan="2" class="b">客戶統編</td><td class="b"${E}>${esc(p.taxId)}</td><td class="b">客戶聯絡人</td><td class="b"${E}>${esc(p.contact)}</td><td class="b">單據編號</td><td colspan="2" class="b"${E}>${esc(p.docNo)}</td></tr>
+    <tr><td colspan="2" class="b">電話號碼</td><td class="b wrap-t"${E}>${esc(p.tel)}</td><td class="b">傳真號碼</td><td class="b wrap-t"${E}>${esc(p.fax)}</td><td class="b">幣&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;別</td><td class="b"${E}>${esc(p.cur)}</td><td class="b r"${E}>${nf(p.rate, 4)}</td></tr>
+    <tr><td colspan="2" class="b">送貨地址</td><td colspan="4" class="b wrap-t"${E}>${esc(p.addr)}</td><td class="b">有效日期</td><td class="b"${E}>${esc(p.valid)}</td></tr>
+    <tr><td class="b c">序</td><td class="b c">貨品編號</td><td class="b c">品 名</td><td class="b c">數量</td><td class="b c">單位</td><td class="b c">單價</td><td class="b c">小計</td><td class="b c">附註</td></tr>
+    ${itemRows}
+    <tr><td class="b"></td><td class="b"></td><td class="b" style="font-weight:700">以下空白</td><td class="b"></td><td class="b"></td><td class="b"></td><td class="b"></td><td class="b"></td></tr>
+    ${blank.repeat(fill)}
+    <tr><td colspan="2" class="b big">合計金額</td><td class="b r big"${E}>${nf(p.sum, 0)}</td><td class="b big">營&nbsp;&nbsp;業&nbsp;&nbsp;稅</td><td class="b r big"${E}>${nf(p.tax, 0)}</td><td class="b"></td><td class="b big">總計金額</td><td class="b r big"${E}>${nf(p.total, 0)}</td></tr>
+    <tr><td colspan="2" class="b">單據備註</td><td colspan="6" class="b note"${E}>${esc(p.note)}</td></tr>
+    <tr><td colspan="8" class="sm"></td></tr>
+    <tr><td colspan="2" class="sm">審核:</td><td class="sm">經辦:</td><td class="sm">會計:</td><td class="sm"></td><td class="sm">業務:</td><td class="sm"${E}>${esc(p.sales)}</td><td class="sm">簽收:</td></tr>
+  </table></div>`;
+}
+
+$('printBtn').onclick = () => window.print();
+renderGroups();
+</script>
+</body>
+</html>
