@@ -752,8 +752,10 @@ function render() {
   // sort
   if (sortK) {
     rows = [...rows].sort((a,b) => {
-      const va = (a[sortK]||'').toString(), vb = (b[sortK]||'').toString();
-      return va.localeCompare(vb, 'zh-TW') * sortD;
+      const va = (a[sortK]??'').toString().trim(), vb = (b[sortK]??'').toString().trim();
+      const ea = !va || va === '—' || va === '-', eb = !vb || vb === '—' || vb === '-';
+      if (ea || eb) return ea === eb ? 0 : (ea ? 1 : -1);   // 空值永遠排最後
+      return va.localeCompare(vb, 'zh-TW', {numeric: true}) * sortD;
     });
   }
 
