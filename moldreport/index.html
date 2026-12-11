@@ -114,7 +114,8 @@
         <div class="fg"><label>日期 <span class="req">*</span></label>
           <input type="date" name="report_date" required></div>
         <div class="fg"><label>模具 <span class="req">*</span></label>
-          <span id="mold-slot"><input name="mold" id="mold-input" list="mold-options" placeholder="點一下選擇，或直接輸入" required autocomplete="off"><datalist id="mold-options"></datalist></span></div>
+          <span id="mold-slot"><select id="mold-select" required onchange="onMoldPick(true)"><option value="">請選擇模具</option></select>
+          <input id="mold-input" placeholder="請輸入模具名稱與編號" autocomplete="off" style="display:none;margin-top:8px"></span></div>
         <div class="fg"><label>送修日期 <span class="req">*</span></label>
           <input type="date" name="repair_date" required></div>
         <div class="fg full"><label>原因 <span class="req">*</span></label>
@@ -175,13 +176,46 @@ function moldCompare(a, b) {
 }
 
 // 模具清冊存在 Firestore「mold」集合，每個分頁一份文件 { data: JSON 字串 }
+// 分組：培養皿依直徑（cm 換成 mm）→ 孔盤 → 瓶蓋・外蓋
+function moldGroup(label) {
+  const [k, d] = moldRank(label);
+  if (k === 2) return '瓶蓋・外蓋';
+  if (k === 1) return '孔盤';
+  return d === 9999 ? '其他' : d + 'mm 培養皿';
+}
+
+const OTHER = '__other__';
 function setMoldOptions(rows) {
   moldOptions = (rows || [])
     .filter(r => r && r.moldId)
     .map(r => ({ label: [r.productName, r.moldId].filter(Boolean).join('　') }))
     .sort(moldCompare);
-  document.getElementById('mold-options').innerHTML =
-    moldOptions.map(o => `<option value="${esc(o.label)}">`).join('');
+  const groups = [];
+  moldOptions.forEach(o => {
+    const g = moldGroup(o.label);
+    if (!groups.length || groups[groups.length - 1].name !== g) groups.push({ name: g, items: [] });
+    groups[groups.length - 1].items.push(o);
+  });
+  const sel = document.getElementById('mold-select'), keep = sel.value;
+  sel.innerHTML = '<option value="">請選擇模具</option>' +
+    groups.map(g => `<optgroup label="${esc(g.name)}（${g.items.length}）">` +
+      g.items.map(o => `<option value="${esc(o.label)}">${esc(o.label)}</option>`).join('') + '</optgroup>').join('') +
+    `<optgroup label="清單裡沒有"><option value="${OTHER}">其他（自己輸入）</option></optgroup>`;
+  sel.value = keep;
+  if (sel.value !== keep) sel.value = '';
+  onMoldPick();
+}
+
+function onMoldPick(focus) {
+  const other = document.getElementById('mold-select').value === OTHER;
+  const inp = document.getElementById('mold-input');
+  inp.style.display = other ? '' : 'none';
+  inp.required = other;
+  if (!other) inp.value = ''; else if (focus) inp.focus();
+}
+function pickedMold() {
+  const v = document.getElementById('mold-select').value;
+  return v === OTHER ? document.getElementById('mold-input').value : v;
 }
 
 async function loadMolds() {
@@ -238,11 +272,12 @@ async function submitReport(e) {
   btn.disabled = true; btn.textContent = '⏳ 送出中...';
   const data = { vendor: VENDOR };
   for (const [k, v] of new FormData(form).entries()) data[k] = v.trim();
+  data.mold = pickedMold().trim();
   try {
     const { error } = await db.from('mold_reports').insert([data]);
     if (error) throw error;
     showAlert('form', 'success', '✅ 已送出，謝謝！');
-    form.reset(); resetDates();
+    form.reset(); resetDates(); onMoldPick();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   } catch (err) {
     showAlert('form', 'error', '❌ 送出失敗：' + (err.message || '請稍後再試'));
