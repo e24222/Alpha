@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>龍冶模具通報管理</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="../shared/fbsync.js?v=20261012"></script>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { font-family: 'Microsoft JhengHei', '微軟正黑體', Arial, sans-serif; background: #f0f2f5; color: #333; }
@@ -100,7 +101,6 @@
 <div class="tabs-wrap"><div class="tabs">
   <button class="tab-btn active" data-tab="form" onclick="showTab('form')">📝 模具通報</button>
   <button class="tab-btn" data-tab="list" onclick="showTab('list')">📋 通報與進度</button>
-  <button class="tab-btn" data-tab="options" onclick="showTab('options')">⚙️ 選項管理</button>
 </div></div>
 
 <div class="main">
@@ -138,19 +138,6 @@
     </div>
   </div>
 
-<!-- 選項管理 -->
-<div id="tab-options" style="display:none">
-  <div id="alert-options" class="alert"></div>
-  <div class="card">
-    <div class="card-title">模具選項管理</div>
-    <p style="color:#777;font-size:.88rem;margin-bottom:14px">這裡的清單就是「模具通報」裡的選項。可以新增、改名或刪除；已送出的舊通報不受影響。</p>
-    <div style="display:flex;gap:10px;margin-bottom:18px;flex-wrap:wrap">
-      <input id="opt-new" style="flex:1 1 260px" placeholder="新增選項，例如：90*15mm 培養皿　M16001-9" onkeydown="if(event.key==='Enter')addOption()">
-      <button class="btn btn-primary btn-sm" onclick="addOption()">＋ 新增</button>
-    </div>
-    <div id="options-container"></div>
-  </div>
-</div>
 </div>
 
 <!-- 詳細 -->
@@ -168,9 +155,8 @@ const db = supabase.createClient(
 
 const VENDOR = '駿翰';
 
-// ---------- 模具選項（自有清單，可在「選項管理」編輯） ----------
+// ---------- 模具選項：直接取「模具清冊」的駿翰分頁 ----------
 let moldOptions = [];
-let optionsUnlocked = false;
 
 // 排序：培養皿類（直徑由小到大）→ 孔盤類（孔數由小到大）→ 外蓋／瓶蓋放最後
 function moldRank(n) {
@@ -188,52 +174,32 @@ function moldCompare(a, b) {
   return x[0] - y[0] || x[1] - y[1] || a.label.localeCompare(b.label, 'zh-Hant', { numeric: true });
 }
 
-async function loadMolds() {
-  try {
-    const { data, error } = await db.from('mold_options').select('*');
-    if (error) throw error;
-    moldOptions = (data || []).sort(moldCompare);
-  } catch (e) {
-    console.error('模具選項載入失敗', e);
-    moldOptions = [];
-  }
+// 模具清冊存在 Firestore「mold」集合，每個分頁一份文件 { data: JSON 字串 }
+function setMoldOptions(rows) {
+  moldOptions = (rows || [])
+    .filter(r => r && r.moldId)
+    .map(r => ({ label: [r.productName, r.moldId].filter(Boolean).join('　') }))
+    .sort(moldCompare);
   document.getElementById('mold-options').innerHTML =
     moldOptions.map(o => `<option value="${esc(o.label)}">`).join('');
-  if (document.getElementById('tab-options').style.display !== 'none') renderOptions();
 }
 
-function renderOptions() {
-  const box = document.getElementById('options-container');
-  if (!moldOptions.length) { box.innerHTML = '<div class="empty">目前沒有選項，請從上方新增</div>'; return; }
-  box.innerHTML = moldOptions.map(o => `
-    <div class="opt-row">
-      <input id="opt-${o.id}" value="${esc(o.label)}">
-      <button class="btn btn-primary btn-sm" onclick="saveOption('${o.id}')">儲存</button>
-      <button class="btn btn-danger btn-sm" onclick="deleteOption('${o.id}')">刪除</button>
-    </div>`).join('');
-}
-
-async function optionOp(promise, okMsg) {
-  const { error } = await promise;
-  if (error) { showAlert('options', 'error', '❌ 失敗：' + error.message); return; }
-  showAlert('options', 'success', okMsg);
-  await loadMolds();
-}
-function addOption() {
-  const label = document.getElementById('opt-new').value.trim();
-  if (!label) return;
-  document.getElementById('opt-new').value = '';
-  optionOp(db.from('mold_options').insert([{ label }]), '✅ 已新增');
-}
-function saveOption(id) {
-  const label = document.getElementById('opt-' + id).value.trim();
-  if (!label) { alert('名稱不可空白'); return; }
-  optionOp(db.from('mold_options').update({ label }).eq('id', id), '✅ 已儲存');
-}
-function deleteOption(id) {
-  const o = moldOptions.find(x => x.id === id);
-  if (!confirm(`確定刪除這個選項？\n\n${o.label}`)) return;
-  optionOp(db.from('mold_options').delete().eq('id', id), '✅ 已刪除');
+async function loadMolds() {
+  // 先用同一台電腦上模具清冊的本機資料，畫面馬上有選項
+  try {
+    const local = JSON.parse(localStorage.getItem('moldv3') || 'null');
+    if (local && local[VENDOR]) setMoldOptions(local[VENDOR]);
+  } catch (e) { /* ignore */ }
+  // 再從雲端讀最新的
+  try {
+    if (!(await Fb.init())) throw new Error('Firebase 初始化失敗');
+    const c = Fb.ctx();
+    const snap = await c.fs.getDoc(c.fs.doc(c.db, 'mold', VENDOR));
+    if (snap.exists()) setMoldOptions(JSON.parse(snap.data().data));
+    Fb.setStatus('ok');
+  } catch (e) {
+    console.error('模具選項載入失敗', e);
+  }
 }
 
 const STATUSES = ['待處理', '維修中', '已完成'];
@@ -260,14 +226,9 @@ function showAlert(id, type, msg) {
 
 // ---------- 分頁 ----------
 function showTab(tab) {
-  if (tab === 'options' && !optionsUnlocked) {
-    if (prompt('選項管理需要管理密碼') !== '0000') { alert('密碼錯誤或已取消'); return; }
-    optionsUnlocked = true;
-  }
-  ['form', 'list', 'options'].forEach(t => document.getElementById('tab-' + t).style.display = t === tab ? '' : 'none');
+  ['form', 'list'].forEach(t => document.getElementById('tab-' + t).style.display = t === tab ? '' : 'none');
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
   if (tab === 'list') loadReports();
-  if (tab === 'options') renderOptions();
 }
 
 // ---------- 送出通報 ----------
