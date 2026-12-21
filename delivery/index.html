@@ -380,14 +380,6 @@
       <div style="margin-bottom:10px;">
         <button class="action-btn" id="lineBroadcastBtn" style="width:100%" onclick="sendLineBroadcast()">📢 發送LINE群發</button>
       </div>
-      <div style="display:flex;gap:8px;margin-bottom:10px;">
-        <select id="sortDirection" style="flex:1;background:var(--surface);border:1px solid var(--accent);color:var(--accent);border-radius:10px;padding:11px 12px;font-size:13px;font-weight:700;font-family:&#39;Noto Sans TC&#39;,sans-serif;outline:none;cursor:pointer;">
-          <option value="auto">🧭 自動判斷方向</option>
-          <option value="hwy3">🛣️ 先走國三方向</option>
-          <option value="hwy1">🛣️ 先走國一方向</option>
-        </select>
-        <button class="action-btn" style="flex:1;border-color:var(--accent);color:var(--accent)" onclick="reSort()">🔄 重新排列路線</button>
-      </div>
       <button class="back-btn" onclick="backToHistory()">🕘 返回歷史紀錄</button>
     </div>
     <div id="selectSection" style="display: block;">
@@ -2364,10 +2356,7 @@
       const r = await googleRouteCall([start, ...pts, depot], true);
       if (!r.order || new Set(r.order).size !== valid.length) throw new Error('排序結果不完整');
       const sorted = r.order.map(i => valid[i]);
-      // 指定先走國三（東邊先）或國一（西邊先）時，方向相反就整圈倒過來走
-      const dir = getDirection(), diff = getCoordFromAddress(sorted[0].address)[1] - getCoordFromAddress(sorted[sorted.length - 1].address)[1];
-      if ((dir === 'hwy3' && diff < 0) || (dir === 'hwy1' && diff > 0)) sorted.reverse();
-      else if (wholeRoute) rememberRoute([depot, ...sorted.map(c => getCoordFromAddress(c.address)), depot], r);
+      if (wholeRoute) rememberRoute([depot, ...sorted.map(c => getCoordFromAddress(c.address)), depot], r);
       return [...sorted, ...noCoord];
     } catch (e) { googleDown = true; console.warn('Google 排序失敗，改用原本的排序', e); return null; }
   }
@@ -2393,19 +2382,13 @@
     const noCoord = candidates.filter(c => !getCoordFromAddress(c.address));
     if (valid.length === 0) return null;
 
-    // 出發方向決定掃描方向
-    // 自動/先走國一 = 由西向東（低經度→高經度）
-    // 先走國三     = 由東向西（高經度→低經度）
-    const hwayPref = getDirection();
-    const eastFirst = (hwayPref === 'hwy3');
-
     const sorted = [...valid].sort((a, b) => {
       const lngDiff = a.coord[1] - b.coord[1]; // 正數 = b 在東邊
       // 經度差夠大才用經度排，避免同區域亂排
-      if (Math.abs(lngDiff) > 0.008) return eastFirst ? -lngDiff : lngDiff;
+      if (Math.abs(lngDiff) > 0.008) return lngDiff;
       // 同經度帶（約 0.8km 以內）：用緯度排（由南→北 或 北→南）
       const latDiff = a.coord[0] - b.coord[0];
-      return eastFirst ? -latDiff : latDiff;
+      return latDiff;
     });
 
     return [...sorted, ...noCoord];
@@ -2544,12 +2527,11 @@
       // 全新排路線 或 編輯後要重新排
       if (normalList.length <= 9) {
         // ≤ 9 站：OSRM Trip 最佳化 → 失敗則 fallback 最近鄰居
-        sortedNormal = await osrmTripSort(normalList) || nearestNeighbor(normalList, getDirection());
+        sortedNormal = await osrmTripSort(normalList) || nearestNeighbor(normalList);
       } else {
         // > 9 站：OSRM Table 距離矩陣 + 最近鄰居 → 失敗則 fallback 純 Haversine 最近鄰居
-        sortedNormal = await osrmTableSort(normalList) || nearestNeighbor(normalList, getDirection());
+        sortedNormal = await osrmTableSort(normalList) || nearestNeighbor(normalList);
       }
-      // 方向已在 osrmOptimizedSort 內依 getDirection() 直接套用，此處不需重複處理
     } else {
       // 從歷史紀錄載入，按歷史順序排，並計算「距上一站」距離
       const ordered = historyStopOrder.length > 0
@@ -3047,15 +3029,6 @@
       if (seq !== routeMapSeq || reorder || data.code !== 'Ok') return;
       line.setLatLngs(data.routes[0].geometry.coordinates.map(p => [p[1], p[0]])).setStyle({ dashArray: null });
     } catch (e) { console.warn('路線地圖：查不到實際道路，維持直線', e); }
-  }
-
-  function reSort() {
-    showRoute(true, true);
-  }
-
-  function getDirection() {
-    const sel = document.getElementById('sortDirection');
-    return sel ? sel.value : 'auto';
   }
 
   async function removeStop(id) {
