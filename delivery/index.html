@@ -159,6 +159,21 @@
   .empty-state p{font-size:14px;line-height:1.8;}
 </style>
 <script src="../shared/fbsync.js?v=20261012"></script>
+<!-- 路線地圖：底圖程式與 Google 金鑰和 YenTool 的音Game 地圖共用，金鑰只需改 YenTool/map/config.js -->
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script defer src="https://e24222.github.io/YenTool/map/config.js"></script>
+<script defer src="https://e24222.github.io/YenTool/map/basemap.js"></script>
+<style>
+  #routeMapBox{margin-bottom:14px;}
+  #routeMap{height:340px;border-radius:12px;border:1px solid var(--border);background:#cbd5e1;position:relative;z-index:0;isolation:isolate;}
+  @media(max-width:600px){#routeMap{height:260px;}}
+  #routeMapNote{font-size:12px;color:var(--muted);margin-top:6px;line-height:1.6;}
+  .rm-pin{flex:none;display:flex;align-items:center;justify-content:center;height:28px;min-width:28px;width:max-content!important;padding:0 7px;border-radius:14px;background:#d9342b;color:#fff;border:2px solid #fff;font-size:13px;font-weight:700;white-space:nowrap;box-shadow:0 1px 5px rgba(0,0,0,.5);transform-origin:center;}
+  .rm-pin.depot{background:#15803d;}
+  .rm-wrap{display:flex;align-items:center;justify-content:center;overflow:visible;}
+  .rm-pop{font-size:14px;line-height:1.7;color:#111;}
+</style>
 </head>
 <body>
 <style id="_pwo_s">
@@ -224,6 +239,7 @@
   <div class="page" id="page-today">
     <div class="result-section" id="resultSection">
       <div class="section-title">📍 今日送貨順序</div>
+      <div id="routeMapBox"><div id="routeMap"></div><div id="routeMapNote"></div></div>
       <div class="address-list" id="addressList"><div class="address-item" style="animation-delay:0s">
         <div class="addr-num" style="background:var(--green);font-size:10px;color:#000">出發</div>
         <div class="addr-info"><div class="addr-name">【出發點】龍台貿易有限公司</div><div class="addr-text">📍 桃園市龍潭區工五路250號</div></div>
@@ -2508,6 +2524,7 @@
     document.getElementById('selectSection').style.display='none';
     document.getElementById('resultSection').classList.add('show');
     updateFloatBtn();
+    drawRouteMap(); // 要等結果區顯示後才畫，地圖才量得到大小
   }
 
   function initDragSort(list, sorted) {
@@ -2575,6 +2592,7 @@
       addArea +
       segments.map(s=>`<a class="map-btn" href="${s.url}" target="_blank">${s.label}</a>`).join('');
     shortenMapButtons();
+    drawRouteMap();
 
     // 更新歷史紀錄
     if (editingHistoryId) {
@@ -2585,6 +2603,67 @@
         saveHist();
       }
     }
+  }
+
+  // ── 路線地圖 ──
+  let routeMap = null, routeLayer = null, routeBounds = null, routeMapSeq = 0;
+  function fitRouteMap() {
+    routeMap.invalidateSize();
+    if (routeBounds && routeMap.getSize().x) routeMap.fitBounds(routeBounds, { padding: [36, 36], maxZoom: 14, animate: false });
+  }
+  async function drawRouteMap() {
+    const box = document.getElementById('routeMapBox');
+    if (!window.L) { box.style.display = 'none'; return; } // 地圖程式載不到就不顯示，不影響排路線
+    box.style.display = '';
+    const seq = ++routeMapSeq;
+    if (!routeMap) {
+      routeMap = L.map('routeMap', { scrollWheelZoom: false, maxZoom: 19 }).setView([DEPOT_LAT, DEPOT_LNG], 11);
+      if (window.addBaseMap) addBaseMap(routeMap);
+      else L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(routeMap);
+      new ResizeObserver(fitRouteMap).observe(document.getElementById('routeMap')); // 切換分頁或轉向後重新對齊
+    }
+    if (routeLayer) routeLayer.remove();
+    routeLayer = L.layerGroup().addTo(routeMap);
+
+    // 座標只到鄉鎮區中心，同一區的站會在同一點，合併成一個圖釘（例如 2・3）
+    const depot = [DEPOT_LAT, DEPOT_LNG], path = [depot], pins = new Map(), missing = [];
+    lastSorted.forEach((c, i) => {
+      const coord = getCoordFromAddress(c.address);
+      if (!coord) { missing.push(`${i + 1}. ${c.name}`); return; }
+      const k = coord.join(',');
+      if (!pins.has(k)) pins.set(k, { coord, stops: [] });
+      pins.get(k).stops.push({ n: i + 1, name: c.name });
+      const last = path[path.length - 1];
+      if (last[0] !== coord[0] || last[1] !== coord[1]) path.push(coord);
+    });
+    path.push(depot);
+
+    const pin = (coord, text, lines, cls) => {
+      const el = document.createElement('div'); el.className = 'rm-pop';
+      lines.forEach(s => { const d = document.createElement('div'); d.textContent = s; el.appendChild(d); });
+      L.marker(coord, { icon: L.divIcon({ className: 'rm-wrap', html: `<div class="rm-pin ${cls}">${text}</div>`, iconSize: [28, 28] }), title: lines.join('、'), zIndexOffset: cls ? 1000 : 0 })
+        .bindPopup(el).addTo(routeLayer);
+    };
+    pin(depot, '公司', ['出發／回程：龍台貿易有限公司'], 'depot');
+    pins.forEach(p => {
+      const ns = p.stops.map(s => s.n);
+      pin(p.coord, ns.length > 4 ? `${ns.slice(0, 3).join('・')}…共${ns.length}站` : ns.join('・'), p.stops.map(s => `${s.n}. ${s.name}`), '');
+    });
+    document.getElementById('routeMapNote').textContent =
+      '圖釘位置是鄉鎮區中心，不是實際門牌；同一區的站會合併顯示，點圖釘可看客戶名稱。' +
+      (missing.length ? ` 找不到位置、未標示：${missing.join('、')}` : '');
+    routeBounds = L.latLngBounds(path);
+    fitRouteMap();
+
+    // 先畫虛線直線，查到實際道路後換成實線
+    const line = L.polyline(path, { color: '#1d4ed8', weight: 4, opacity: 0.75, dashArray: '8 8' }).addTo(routeLayer);
+    if (path.length < 3) return;
+    try {
+      const res = await fetch('https://router.project-osrm.org/route/v1/driving/' + path.map(p => p[1] + ',' + p[0]).join(';') + '?overview=full&geometries=geojson');
+      const data = await res.json();
+      if (seq !== routeMapSeq || data.code !== 'Ok') return;
+      line.setLatLngs(data.routes[0].geometry.coordinates.map(p => [p[1], p[0]])).setStyle({ dashArray: null });
+    } catch (e) { console.warn('路線地圖：查不到實際道路，維持直線', e); }
   }
 
   function reSort() {
@@ -2651,6 +2730,7 @@
       addArea +
       lastSegments.map(s=>`<a class="map-btn" href="${s.url}" target="_blank">${s.label}</a>`).join('');
     shortenMapButtons();
+    drawRouteMap();
 
     // 更新歷史紀錄（如果是編輯模式）
     if (editingHistoryId) {
@@ -2731,6 +2811,7 @@
       addArea +
       lastSegments.map(s=>`<a class="map-btn" href="${s.url}" target="_blank">${s.label}</a>`).join('');
     shortenMapButtons();
+    drawRouteMap();
 
     // 更新歷史紀錄（如果是編輯模式）—— 原本這段漏寫，加站不會存回歷史，跟移除站點的行為不一致
     if (editingHistoryId) {
