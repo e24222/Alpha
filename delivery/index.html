@@ -3,7 +3,7 @@
 <html lang="zh-TW"><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
 
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>送貨路線規劃 (OSRM版)</title>
+<title>送貨路線規劃</title>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/chartjs-plugin-datalabels/2.2.0/chartjs-plugin-datalabels.min.js"></script>
@@ -219,7 +219,7 @@
 <div class="header">
   <div class="header-icon">🚛</div>
   <div class="header-text">
-    <h1>送貨路線規劃 <span style="font-size:11px;color:var(--green);font-weight:normal">[OSRM]</span></h1>
+    <h1>送貨路線規劃 <span style="font-size:11px;color:var(--green);font-weight:normal">[Google]</span></h1>
     <p>勾選今日客戶 → 自動排路線</p>
   </div>
 
@@ -2179,7 +2179,40 @@
     '台東縣':[22.7592,121.1492],'臺東縣':[22.7592,121.1492],
   };
 
+  // ── Google 地址定位 ──
+  // geoExact：地址 -> [緯度,經度]；null 代表 Google 找不到夠準的位置，改用鄉鎮區中心
+  const geoExact = {};
+  let googleDown = false; // 這次規劃時 Google 是否失敗（斷線、次數用完等）
+  async function ensureCoords(addrs) {
+    if (!window.googleGeocode) { googleDown = true; return; }
+    const queue = [...new Set(addrs)].filter(a => a && !(a in geoExact));
+    let stop = false;
+    const worker = async () => {
+      while (queue.length && !stop) {
+        const a = queue.shift();
+        try {
+          const g = await googleGeocode(a);
+          geoExact[a] = isGoodGeo(a, g) ? [g.lat, g.lng] : null;
+        } catch (e) { // 不記錄結果，下次排路線會再試
+          stop = true; googleDown = true;
+          console.warn('Google 地址定位失敗，改用鄉鎮區中心', e);
+        }
+      }
+    };
+    await Promise.all([worker(), worker(), worker(), worker(), worker()]);
+  }
+  // 只抓到整個區、或離地址所在鄉鎮區太遠的結果不採用
+  function isGoodGeo(addr, g) {
+    if (!g || g.type === 'APPROXIMATE') return false;
+    const d = getDistrictCoord(addr);
+    return !d || haversine(d[0], d[1], g.lat, g.lng) <= (g.partial ? 12 : 40);
+  }
+
   function getCoordFromAddress(addr) {
+    return geoExact[addr] || getDistrictCoord(addr);
+  }
+
+  function getDistrictCoord(addr) {
     // 1. 先試完整縣市+鄉鎮區（最精確）
     for (const key of Object.keys(TW_GEO)) {
       if (addr.includes(key)) return TW_GEO[key];
@@ -2235,12 +2268,95 @@
     return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
   }
 
-  // 公司座標（桃園市龍潭區工五路250號）
-  const DEPOT_LAT = 24.8629, DEPOT_LNG = 121.2246;
+  // 公司座標（桃園市龍潭區工五路250號，Google 門牌定位）
+  const DEPOT_LAT = 24.88931, DEPOT_LNG = 121.20496;
 
   let editingHistoryId = null;
 
-  // ── 地理廊道排序：依經度由西→東掃過，避免折返跑 ──
+  // ── Google 路線規劃 ──
+  // points：[[緯度,經度],...] 含起點終點。回傳 { legs:[公里], line:[[緯度,經度]], order }
+  const googleRoutes = new Map(); // 同一組站點不重複查詢
+  const coordKey = p => p[0].toFixed(5) + ',' + p[1].toFixed(5);
+  async function googleRouteCall(points, optimize) {
+    const wp = p => ({ location: { latLng: { latitude: p[0], longitude: p[1] } } });
+    const res = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
+      method: 'POST',
+      signal: AbortSignal.timeout(12000),
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Goog-Api-Key': window.GMAPS_KEY,
+        'X-Goog-FieldMask': 'routes.legs.distanceMeters,routes.polyline.geoJsonLinestring' + (optimize ? ',routes.optimizedIntermediateWaypointIndex' : '')
+      },
+      body: JSON.stringify({
+        origin: wp(points[0]), destination: wp(points[points.length - 1]), intermediates: points.slice(1, -1).map(wp),
+        travelMode: 'DRIVE', routingPreference: 'TRAFFIC_UNAWARE', polylineEncoding: 'GEO_JSON_LINESTRING',
+        ...(optimize ? { optimizeWaypointOrder: true } : {})
+      })
+    });
+    const data = await res.json();
+    const route = data.routes && data.routes[0];
+    if (!route || route.legs.length !== points.length - 1) throw new Error((data.error && data.error.message) || '沒有路線結果');
+    return {
+      legs: route.legs.map(l => Math.round((l.distanceMeters || 0) / 100) / 10),
+      line: route.polyline.geoJsonLinestring.coordinates.map(p => [p[1], p[0]]),
+      order: route.optimizedIntermediateWaypointIndex
+    };
+  }
+  function rememberRoute(points, r) {
+    googleRoutes.set(points.map(coordKey).join(';'), r);
+    // 填進里程快取，後面算「距上站」和總里程時直接取用
+    r.legs.forEach((km, i) => { osrmCache[coordKey(points[i]) + ';' + coordKey(points[i + 1])] = km; });
+  }
+  // 查固定順序的路線；失敗回傳 null（里程和地圖會改用 OSRM）
+  const routePending = new Map(); // 同時要同一條路線時只查一次
+  function primeRoute(stops) {
+    const points = [[DEPOT_LAT, DEPOT_LNG], ...stops.map(c => getCoordFromAddress(c.address)).filter(Boolean), [DEPOT_LAT, DEPOT_LNG]];
+    if (points.length < 3 || !window.GMAPS_KEY) return Promise.resolve(null);
+    const key = points.map(coordKey).join(';');
+    if (googleRoutes.has(key)) return Promise.resolve(googleRoutes.get(key));
+    if (!routePending.has(key)) routePending.set(key, fetchRoute(points).finally(() => routePending.delete(key)));
+    return routePending.get(key);
+  }
+  async function fetchRoute(points) {
+    try {
+      const r = { legs: [], line: [] };
+      for (let i = 0; i < points.length - 1; i += 26) { // Google 一次最多 25 個中途站，超過就分段查
+        const part = await googleRouteCall(points.slice(i, i + 27), false);
+        r.legs.push(...part.legs); r.line.push(...part.line);
+      }
+      rememberRoute(points, r);
+      return r;
+    } catch (e) { googleDown = true; console.warn('Google 路線查詢失敗，改用 OSRM', e); return null; }
+  }
+  // 由 Google 排出最短順序；start 是出發點（有優先站時為最後一個優先站）。失敗或超過 25 站回傳 null
+  async function googleSort(list, start, wholeRoute) {
+    const valid = list.filter(c => getCoordFromAddress(c.address)), noCoord = list.filter(c => !getCoordFromAddress(c.address));
+    if (valid.length < 2) return [...valid, ...noCoord];
+    if (valid.length > 25 || !window.GMAPS_KEY) return null;
+    try {
+      const depot = [DEPOT_LAT, DEPOT_LNG], pts = valid.map(c => getCoordFromAddress(c.address));
+      const r = await googleRouteCall([start, ...pts, depot], true);
+      if (!r.order || new Set(r.order).size !== valid.length) throw new Error('排序結果不完整');
+      const sorted = r.order.map(i => valid[i]);
+      // 指定先走國三（東邊先）或國一（西邊先）時，方向相反就整圈倒過來走
+      const dir = getDirection(), diff = getCoordFromAddress(sorted[0].address)[1] - getCoordFromAddress(sorted[sorted.length - 1].address)[1];
+      if ((dir === 'hwy3' && diff < 0) || (dir === 'hwy1' && diff > 0)) sorted.reverse();
+      else if (wholeRoute) rememberRoute([depot, ...sorted.map(c => getCoordFromAddress(c.address)), depot], r);
+      return [...sorted, ...noCoord];
+    } catch (e) { googleDown = true; console.warn('Google 排序失敗，改用原本的排序', e); return null; }
+  }
+  // 站點變動後重算每站「距上站」
+  async function recalcDists(stops) {
+    await primeRoute(stops);
+    let prev = [DEPOT_LAT, DEPOT_LNG];
+    for (const c of stops) {
+      const coord = getCoordFromAddress(c.address);
+      c.dist = coord ? await getRoadDistance(prev[0], prev[1], coord[0], coord[1]) : null;
+      if (coord) prev = coord;
+    }
+  }
+
+  // ── 地理廊道排序（Google 無法使用時的備用）：依經度由西→東掃過，避免折返跑 ──
   // 主目標：順，不折返；距離最短是其次
   async function osrmTripSort(candidates) { return osrmOptimizedSort(candidates); }
   async function osrmTableSort(candidates) { return osrmOptimizedSort(candidates); }
@@ -2389,8 +2505,15 @@
     const priorityList = chosen.filter(c => priority.has(c.id));
     const normalList = chosen.filter(c => !priority.has(c.id));
 
-    let sortedNormal;
-    if (!isEdit || reSort) {
+    googleDown = false;
+    await ensureCoords(chosen.map(c => c.address));
+    const lastPriority = priorityList.map(c => getCoordFromAddress(c.address)).filter(Boolean).pop();
+
+    let sortedNormal = null;
+    if (!isEdit || reSort) sortedNormal = await googleSort(normalList, lastPriority || [DEPOT_LAT, DEPOT_LNG], !lastPriority);
+    if (sortedNormal) {
+      // Google 已排好
+    } else if (!isEdit || reSort) {
       // 全新排路線 或 編輯後要重新排
       if (normalList.length <= 9) {
         // ≤ 9 站：OSRM Trip 最佳化 → 失敗則 fallback 最近鄰居
@@ -2417,18 +2540,8 @@
     }
     const sorted = [...priorityList, ...sortedNormal];
 
-    // 用 OSRM 重新計算每站真實道路距離
-    let prevLat = DEPOT_LAT, prevLng = DEPOT_LNG;
-    for (const c of sorted) {
-      const coord = getCoordFromAddress(c.address);
-      if (coord) {
-        c.dist = await getRoadDistance(prevLat, prevLng, coord[0], coord[1]);
-        prevLat = coord[0];
-        prevLng = coord[1];
-      } else {
-        c.dist = null;
-      }
-    }
+    // 計算每站真實道路距離（Google，失敗時用 OSRM）
+    await recalcDists(sorted);
     // 回程距離
     const lastCoordOSRM = sorted.length ? getCoordFromAddress(sorted[sorted.length-1].address) : null;
     const returnDistOSRM = lastCoordOSRM ? await getRoadDistance(lastCoordOSRM[0], lastCoordOSRM[1], DEPOT_LAT, DEPOT_LNG) : null;
@@ -2568,6 +2681,14 @@
       if (c) newOrder.push(c);
     });
     lastSorted = newOrder;
+    googleDown = false;
+    recalcDists(newOrder).then(() => { // 里程查到後更新畫面上的「距上站」
+      if (lastSorted !== newOrder) return;
+      items.forEach((item, i) => {
+        const el = item.querySelector('.addr-text span'), d = newOrder[i] && newOrder[i].dist;
+        if (el) el.textContent = d == null ? '' : d < 0.1 ? '(同區域)' : `距上站 ${d.toFixed(1)} km`;
+      });
+    });
 
     // 更新號碼顯示
     items.forEach((item, i) => {
@@ -2625,11 +2746,12 @@
     if (routeLayer) routeLayer.remove();
     routeLayer = L.layerGroup().addTo(routeMap);
 
-    // 座標只到鄉鎮區中心，同一區的站會在同一點，合併成一個圖釘（例如 2・3）
-    const depot = [DEPOT_LAT, DEPOT_LNG], path = [depot], pins = new Map(), missing = [];
+    // 位置相同的站合併成一個圖釘（例如 2・3）
+    const depot = [DEPOT_LAT, DEPOT_LNG], path = [depot], pins = new Map(), missing = [], rough = [];
     lastSorted.forEach((c, i) => {
       const coord = getCoordFromAddress(c.address);
       if (!coord) { missing.push(`${i + 1}. ${c.name}`); return; }
+      if (geoExact[c.address] === null) rough.push(`${i + 1}. ${c.name}`);
       const k = coord.join(',');
       if (!pins.has(k)) pins.set(k, { coord, stops: [] });
       pins.get(k).stops.push({ n: i + 1, name: c.name });
@@ -2649,15 +2771,24 @@
       const ns = p.stops.map(s => s.n);
       pin(p.coord, ns.length > 4 ? `${ns.slice(0, 3).join('・')}…共${ns.length}站` : ns.join('・'), p.stops.map(s => `${s.n}. ${s.name}`), '');
     });
-    document.getElementById('routeMapNote').textContent =
-      '圖釘位置是鄉鎮區中心，不是實際門牌；同一區的站會合併顯示，點圖釘可看客戶名稱。' +
-      (missing.length ? ` 找不到位置、未標示：${missing.join('、')}` : '');
+    const showNote = () => {
+      document.getElementById('routeMapNote').textContent = [
+        googleDown ? '⚠️ Google 暫時無法使用，部分位置、順序或里程改用備用方式計算。' : '',
+        rough.length ? `⚠️ 地址定位不到門牌，暫用鄉鎮區中心：${rough.join('、')}。請檢查客戶地址。` : '',
+        missing.length ? `找不到位置、未標示：${missing.join('、')}` : ''
+      ].filter(Boolean).join(' ');
+    };
+    showNote();
     routeBounds = L.latLngBounds(path);
     fitRouteMap();
 
     // 先畫虛線直線，查到實際道路後換成實線
     const line = L.polyline(path, { color: '#1d4ed8', weight: 4, opacity: 0.75, dashArray: '8 8' }).addTo(routeLayer);
     if (path.length < 3) return;
+    const g = await primeRoute(lastSorted);
+    if (seq !== routeMapSeq) return;
+    showNote();
+    if (g) { line.setLatLngs(g.line).setStyle({ dashArray: null }); return; }
     try {
       const res = await fetch('https://router.project-osrm.org/route/v1/driving/' + path.map(p => p[1] + ',' + p[0]).join(';') + '?overview=full&geometries=geojson');
       const data = await res.json();
@@ -2683,6 +2814,8 @@
 
     // 從 lastSorted 移除該站，不重新排序
     lastSorted = lastSorted.filter(c => c.id !== id);
+    googleDown = false;
+    await recalcDists(lastSorted);
     lastSegments = buildSegments(lastSorted);
     if (Object.values(stopBoxes).some(v=>v)) document.getElementById('boxCount').value = sumBoxes() || '';
 
@@ -2756,13 +2889,11 @@
       showRoute(true, true);
       return;
     }
-    const prev = lastSorted[lastSorted.length - 1];
-    const prevCoord = getCoordFromAddress(prev.address);
+    googleDown = false;
+    await ensureCoords([c.address]);
     const newCoord = getCoordFromAddress(c.address);
-    const dist = (prevCoord && newCoord)
-      ? await getRoadDistance(prevCoord[0], prevCoord[1], newCoord[0], newCoord[1])
-      : null;
-    lastSorted.push({ ...c, dist });
+    lastSorted.push({ ...c });
+    await recalcDists(lastSorted);
 
     // 重新建立導航分段並更新畫面
     lastSegments = buildSegments(lastSorted);
