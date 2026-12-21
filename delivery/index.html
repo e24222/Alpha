@@ -168,6 +168,11 @@
   #routeMapBox{margin-bottom:14px;}
   #routeMap{height:340px;border-radius:12px;border:1px solid var(--border);background:#cbd5e1;position:relative;z-index:0;isolation:isolate;}
   @media(max-width:600px){#routeMap{height:260px;}}
+  #routeMap{user-select:none;-webkit-user-select:none;}
+  #routeTotal{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;margin-bottom:14px;padding:12px 18px;border-radius:12px;background:var(--surface);border:1px solid var(--border);font-size:15px;}
+  #routeTotal b{font-size:24px;color:var(--accent);}
+  #routeTotal small{font-size:13px;color:var(--muted);}
+  #routeTotal:empty{display:none;}
   #routeMapNote{font-size:12px;color:var(--muted);margin-top:6px;line-height:1.6;}
   .rm-pin{flex:none;display:flex;align-items:center;justify-content:center;height:28px;min-width:28px;width:max-content!important;padding:0 7px;border-radius:14px;background:#d9342b;color:#fff;border:2px solid #fff;font-size:13px;font-weight:700;white-space:nowrap;box-shadow:0 1px 5px rgba(0,0,0,.5);transform-origin:center;}
   .rm-pin.depot{background:#15803d;}
@@ -251,6 +256,7 @@
     <div class="result-section" id="resultSection">
       <div class="section-title">📍 今日送貨順序</div>
       <div id="routeMapBox"><div id="routeMap"></div><div id="routeOrderBar"></div><div id="routeMapNote"></div></div>
+      <div id="routeTotal" role="status"></div>
       <div class="address-list" id="addressList"><div class="address-item" style="animation-delay:0s">
         <div class="addr-num" style="background:var(--green);font-size:10px;color:#000">出發</div>
         <div class="addr-info"><div class="addr-name">【出發點】龍台貿易有限公司</div><div class="addr-text">📍 桃園市龍潭區工五路250號</div></div>
@@ -2555,7 +2561,7 @@
     // 計算每站真實道路距離（Google，失敗時用 OSRM）
     await recalcDists(sorted);
     // 回程距離
-    const lastCoordOSRM = sorted.length ? getCoordFromAddress(sorted[sorted.length-1].address) : null;
+    const lastCoordOSRM = lastCoordOf(sorted);
     const returnDistOSRM = lastCoordOSRM ? await getRoadDistance(lastCoordOSRM[0], lastCoordOSRM[1], DEPOT_LAT, DEPOT_LNG) : null;
 
     const segments = buildSegments(sorted);
@@ -2649,6 +2655,7 @@
     document.getElementById('selectSection').style.display='none';
     document.getElementById('resultSection').classList.add('show');
     updateFloatBtn();
+    showRouteTotal(sorted, returnDistOSRM);
     drawRouteMap(); // 要等結果區顯示後才畫，地圖才量得到大小
   }
 
@@ -2683,17 +2690,29 @@
     });
   }
 
+  // 最後一個有位置的站，回公司的里程從這裡算
+  function lastCoordOf(stops) {
+    return stops.map(c => getCoordFromAddress(c.address)).filter(Boolean).pop() || null;
+  }
   // 總里程：同區域 < 0.1km 不計，加上回程
   function routeTotalKm(stops, returnDist) {
     return Math.round((stops.reduce((sum, c) => sum + (c.dist != null && c.dist >= 0.1 ? c.dist : 0), 0) + (returnDist || 0)) * 10) / 10;
   }
+  // 清單上方的總距離；returnDist 是最後一站回公司的里程，不給 stops 時顯示計算中
+  function showRouteTotal(stops, returnDist) {
+    const el = document.getElementById('routeTotal');
+    if (!stops) { el.textContent = '總距離計算中…'; return; }
+    const lost = stops.filter(c => c.dist == null).length;
+    el.innerHTML = `<span>總距離</span><b>${routeTotalKm(stops, returnDist).toFixed(1)} km</b><small>共 ${stops.length} 站，含回公司${returnDist != null ? ` ${returnDist.toFixed(1)} km` : ''}${lost ? `；${lost} 站找不到位置，未計入` : ''}</small>`;
+  }
   // 順序改變後，更新「回公司」的里程和歷史紀錄的總里程
   async function updateReturnAndTotal(stops) {
-    const id = editingHistoryId, last = stops[stops.length - 1], coord = last && getCoordFromAddress(last.address);
+    const id = editingHistoryId, coord = lastCoordOf(stops);
     const back = coord ? await getRoadDistance(coord[0], coord[1], DEPOT_LAT, DEPOT_LNG) : null;
     if (lastSorted !== stops) return; // 期間又改了順序，以最新的為準
     const el = document.querySelector('#addressList .address-item:last-child .addr-text span');
     if (el) el.textContent = back == null ? '' : `距上站 ${back.toFixed(1)} km`;
+    showRouteTotal(stops, back);
     const rec = id && routeHistory.find(r => r.id === id);
     if (rec) { rec.totalKm = routeTotalKm(stops, back); saveHist(); }
   }
@@ -2708,6 +2727,7 @@
       if (c) newOrder.push(c);
     });
     lastSorted = newOrder;
+    showRouteTotal();
     googleDown = false;
     recalcDists(newOrder).then(() => { // 里程查到後更新畫面上的「距上站」
       if (lastSorted !== newOrder) return;
@@ -3021,8 +3041,7 @@
     if (Object.values(stopBoxes).some(v=>v)) document.getElementById('boxCount').value = sumBoxes() || '';
 
     // 計算回程距離
-    const last = lastSorted[lastSorted.length - 1];
-    const lastCoord = last ? getCoordFromAddress(last.address) : null;
+    const lastCoord = lastCoordOf(lastSorted);
     const returnDist = lastCoord
       ? await getRoadDistance(lastCoord[0], lastCoord[1], DEPOT_LAT, DEPOT_LNG)
       : null;
@@ -3064,6 +3083,7 @@
       addArea +
       lastSegments.map(s=>`<a class="map-btn" href="${s.url}" target="_blank">${s.label}</a>`).join('');
     shortenMapButtons();
+    showRouteTotal(lastSorted, returnDist);
     drawRouteMap();
 
     // 更新歷史紀錄（如果是編輯模式）
@@ -3093,13 +3113,12 @@
     }
     googleDown = false;
     await ensureCoords([c.address]);
-    const newCoord = getCoordFromAddress(c.address);
     lastSorted.push({ ...c });
     await recalcDists(lastSorted);
 
     // 重新建立導航分段並更新畫面
     lastSegments = buildSegments(lastSorted);
-    const returnCoord = newCoord;
+    const returnCoord = lastCoordOf(lastSorted);
     const returnDist = returnCoord
       ? await getRoadDistance(returnCoord[0], returnCoord[1], DEPOT_LAT, DEPOT_LNG)
       : null;
@@ -3144,6 +3163,7 @@
       addArea +
       lastSegments.map(s=>`<a class="map-btn" href="${s.url}" target="_blank">${s.label}</a>`).join('');
     shortenMapButtons();
+    showRouteTotal(lastSorted, returnDist);
     drawRouteMap();
 
     // 更新歷史紀錄（如果是編輯模式）—— 原本這段漏寫，加站不會存回歷史，跟移除站點的行為不一致
@@ -3511,8 +3531,7 @@
 
     // 預計總里程（同區域 < 0.1km 不計入，含回程）
     const stopSum = lastSorted.reduce((acc, c) => acc + (c.dist != null && c.dist >= 0.1 ? c.dist : 0), 0);
-    const last = lastSorted[lastSorted.length - 1];
-    const lastCoord = last ? getCoordFromAddress(last.address) : null;
+    const lastCoord = lastCoordOf(lastSorted);
     const returnDist = lastCoord ? await getRoadDistance(lastCoord[0], lastCoord[1], DEPOT_LAT, DEPOT_LNG) : 0;
     const totalKm = Math.round((stopSum + returnDist) * 10) / 10;
 
