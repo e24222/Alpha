@@ -173,6 +173,17 @@
   .rm-pin.depot{background:#15803d;}
   .rm-wrap{display:flex;align-items:center;justify-content:center;overflow:visible;}
   .rm-pop{font-size:14px;line-height:1.7;color:#111;}
+  .rm-pop label{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:6px;}
+  .rm-pop select{font:inherit;font-weight:700;padding:5px 8px;border:1px solid #94a3b8;border-radius:7px;background:#fff;color:#111;}
+  .rm-first{font:inherit;font-weight:700;width:100%;margin-top:10px;padding:9px;border:0;border-radius:8px;background:#1d4ed8;color:#fff;cursor:pointer;}
+  .rm-first.plain{background:#e2e8f0;color:#111;margin-top:6px;}
+  .rm-pin.wait{background:#64748b;}
+  .rm-pin.picked{background:#1d4ed8;}
+  #routeOrderBar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px;font-size:14px;}
+  #routeOrderBar button{font:inherit;font-weight:700;padding:9px 14px;border-radius:10px;border:1px solid var(--border);background:var(--surface);color:var(--text);cursor:pointer;}
+  #routeOrderBar button.main{background:var(--accent);border-color:var(--accent);color:#000;}
+  #routeOrderBar button:disabled{opacity:.4;cursor:default;}
+  #routeOrderBar span{flex:1 1 200px;color:var(--accent);font-weight:700;}
 </style>
 </head>
 <body>
@@ -239,7 +250,7 @@
   <div class="page" id="page-today">
     <div class="result-section" id="resultSection">
       <div class="section-title">📍 今日送貨順序</div>
-      <div id="routeMapBox"><div id="routeMap"></div><div id="routeMapNote"></div></div>
+      <div id="routeMapBox"><div id="routeMap"></div><div id="routeOrderBar"></div><div id="routeMapNote"></div></div>
       <div class="address-list" id="addressList"><div class="address-item" style="animation-delay:0s">
         <div class="addr-num" style="background:var(--green);font-size:10px;color:#000">出發</div>
         <div class="addr-info"><div class="addr-name">【出發點】龍台貿易有限公司</div><div class="addr-text">📍 桃園市龍潭區工五路250號</div></div>
@@ -2505,6 +2516,7 @@
     const priorityList = chosen.filter(c => priority.has(c.id));
     const normalList = chosen.filter(c => !priority.has(c.id));
 
+    orderUndo = []; pinned.clear();
     googleDown = false;
     await ensureCoords(chosen.map(c => c.address));
     const lastPriority = priorityList.map(c => getCoordFromAddress(c.address)).filter(Boolean).pop();
@@ -2671,6 +2683,21 @@
     });
   }
 
+  // 總里程：同區域 < 0.1km 不計，加上回程
+  function routeTotalKm(stops, returnDist) {
+    return Math.round((stops.reduce((sum, c) => sum + (c.dist != null && c.dist >= 0.1 ? c.dist : 0), 0) + (returnDist || 0)) * 10) / 10;
+  }
+  // 順序改變後，更新「回公司」的里程和歷史紀錄的總里程
+  async function updateReturnAndTotal(stops) {
+    const id = editingHistoryId, last = stops[stops.length - 1], coord = last && getCoordFromAddress(last.address);
+    const back = coord ? await getRoadDistance(coord[0], coord[1], DEPOT_LAT, DEPOT_LNG) : null;
+    if (lastSorted !== stops) return; // 期間又改了順序，以最新的為準
+    const el = document.querySelector('#addressList .address-item:last-child .addr-text span');
+    if (el) el.textContent = back == null ? '' : `距上站 ${back.toFixed(1)} km`;
+    const rec = id && routeHistory.find(r => r.id === id);
+    if (rec) { rec.totalKm = routeTotalKm(stops, back); saveHist(); }
+  }
+
   function applyNewOrder() {
     // 根據拖曳後的 DOM 順序重建 lastSorted
     const items = document.querySelectorAll('#addressList .draggable');
@@ -2688,6 +2715,7 @@
         const el = item.querySelector('.addr-text span'), d = newOrder[i] && newOrder[i].dist;
         if (el) el.textContent = d == null ? '' : d < 0.1 ? '(同區域)' : `距上站 ${d.toFixed(1)} km`;
       });
+      return updateReturnAndTotal(newOrder);
     });
 
     // 更新號碼顯示
@@ -2732,17 +2760,177 @@
     routeMap.invalidateSize();
     if (routeBounds && routeMap.getSize().x) routeMap.fitBounds(routeBounds, { padding: [36, 36], maxZoom: 14, animate: false });
   }
+  // ── 在地圖上改送貨順序 ──
+  // 兩種方式：點圖釘把某站固定為第幾站，其他站繞著它排最順（可同時固定多站）；或按「重排順序」後依序點圖釘
+  const pinned = new Map(); // 固定的站：客戶 id -> 第幾站
+  let routePins = [], routeLine = null, reorder = null, orderUndo = [], routeFitKey = '';
+  const sameStops = ids => ids.length === lastSorted.length && ids.every(id => lastSorted.some(c => c.id === id));
+  function setStopOrder(ids, isUndo, prevPins) {
+    const before = lastSorted.map(c => c.id);
+    if (!sameStops(ids)) { drawRouteMap(); return; }
+    if (ids.join() === before.join()) { drawRouteMap(); return; }
+    if (!isUndo) orderUndo.push({ ids: before, pins: prevPins || new Map(pinned) });
+    const list = document.getElementById('addressList'), items = [...list.querySelectorAll('.draggable')];
+    const end = items[items.length - 1].nextSibling;
+    ids.forEach(id => list.insertBefore(items.find(el => el.dataset.id === id), end));
+    applyNewOrder(); // 和拖曳清單走同一套：更新號碼、里程、導航連結、歷史紀錄、地圖
+  }
+  // 站與站之間的道路距離表（OSRM，免費）；查不到時用直線距離
+  async function roadMatrix(coords) {
+    try {
+      const res = await fetch('https://router.project-osrm.org/table/v1/driving/' + coords.map(p => p[1] + ',' + p[0]).join(';') + '?annotations=distance', { signal: AbortSignal.timeout(6000) });
+      const data = await res.json();
+      if (data.code === 'Ok' && data.distances.every(row => row.every(d => d != null))) return data.distances;
+    } catch (e) { console.warn('道路距離表查詢失敗，改用直線距離', e); }
+    return coords.map(a => coords.map(b => haversine(a[0], a[1], b[0], b[1])));
+  }
+  // free 依序填進 slots，其餘位置固定；找出總距離最短的 free 順序（多次隨機起點＋逐步改良）
+  function solveFree(line, slots, free, dist) {
+    const cost = f => {
+      f.forEach((x, k) => { line[slots[k]] = x; });
+      let sum = 0, prev = 0; // 0 是公司
+      for (const x of line) if (x > 0) { sum += dist[prev][x]; prev = x; }
+      return sum + dist[prev][0];
+    };
+    let best = null, bestCost = Infinity;
+    for (let run = 0; run < 24; run++) {
+      let f = free.slice();
+      if (run) for (let i = f.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [f[i], f[j]] = [f[j], f[i]]; }
+      let c = cost(f), better = true;
+      while (better) {
+        better = false;
+        for (let i = 0; i < f.length; i++) for (let j = 0; j < f.length; j++) {
+          if (i === j) continue;
+          const moved = f.slice(); moved.splice(j, 0, moved.splice(i, 1)[0]);
+          const tries = [moved];
+          if (i < j) {
+            tries.push([...f.slice(0, i), ...f.slice(i, j + 1).reverse(), ...f.slice(j + 1)]);
+            const swapped = f.slice(); [swapped[i], swapped[j]] = [swapped[j], swapped[i]]; tries.push(swapped);
+          }
+          for (const g of tries) { const d = cost(g); if (d < c - 1e-6) { f = g; c = d; better = true; } }
+        }
+      }
+      if (c < bestCost) { bestCost = c; best = f; }
+    }
+    return best;
+  }
+  // fixed：客戶 id -> 第幾站。其他站繞著固定的站排最順；中途清單有變動就回傳 null
+  async function orderAround(fixed) {
+    const cur = lastSorted, line = cur.map(() => null);
+    fixed.forEach((pos, id) => { line[pos - 1] = cur.find(c => c.id === id); });
+    const at = c => getCoordFromAddress(c.address);
+    const rest = cur.filter(c => !fixed.has(c.id)), slots = line.map((c, i) => c ? -1 : i).filter(i => i >= 0);
+    const free = rest.filter(at), lost = rest.filter(c => !at(c)); // 沒有位置的站放在後面的空位
+    lost.forEach((c, k) => { line[slots[free.length + k]] = c; });
+    if (free.length > 1) {
+      const nodes = cur.filter(at), num = c => nodes.indexOf(c) + 1; // 沒位置的站是 0，計算時略過
+      const dist = await roadMatrix([[DEPOT_LAT, DEPOT_LNG], ...nodes.map(at)]);
+      const best = solveFree(line.map(c => c ? num(c) : 0), slots.slice(0, free.length), free.map(num), dist);
+      best.forEach((x, k) => { line[slots[k]] = nodes[x - 1]; });
+      // 每一段（兩個固定站之間）再由 Google 排一次
+      const runs = []; let run = [];
+      line.forEach((c, i) => { if (fixed.has(c.id)) { runs.push(run); run = []; } else if (at(c)) run.push(i); });
+      runs.push(run);
+      await Promise.all(runs.filter(x => x.length > 1 && x.length <= 25).map(async x => {
+        const near = (from, step) => { for (let i = from; i >= 0 && i < line.length; i += step) if (at(line[i])) return at(line[i]); return [DEPOT_LAT, DEPOT_LNG]; };
+        const stops = x.map(i => line[i]);
+        try {
+          if (!window.GMAPS_KEY) throw new Error('沒有金鑰');
+          const g = await googleRouteCall([near(x[0] - 1, -1), ...stops.map(at), near(x[x.length - 1] + 1, 1)], true);
+          if (!g.order || new Set(g.order).size !== stops.length) throw new Error('排序結果不完整');
+          g.order.forEach((k, n) => { line[x[n]] = stops[k]; });
+        } catch (e) { console.warn('Google 排序失敗，這一段用道路距離排的順序', e); }
+      }));
+    } else if (free.length) line[slots[0]] = free[0];
+    return lastSorted === cur ? line.map(c => c.id) : null;
+  }
+  const waitBar = () => { document.getElementById('routeOrderBar').innerHTML = '<span role="status">⏳ 正在排最順的路線…</span>'; };
+  // 把某站固定為第 n 站，其他站重排；同一個位置原本固定的站會取消固定
+  async function pinStop(id, n) {
+    const prev = new Map(pinned);
+    pinned.forEach((pos, x) => { if (pos === n) pinned.delete(x); });
+    pinned.set(id, n);
+    routeMap.closePopup(); waitBar();
+    const ids = await orderAround(pinned);
+    if (ids) setStopOrder(ids, false, prev);
+  }
+  function unpinStop(id) { pinned.delete(id); drawRouteMap(); }
+  function startReorder() { routeMap.closePopup(); reorder = []; renderReorder(); }
+  function cancelReorder() { reorder = null; drawRouteMap(); }
+  function finishReorder() {
+    // 沒點到的站照原本順序接在後面
+    const ids = [...reorder, ...lastSorted.map(c => c.id).filter(id => !reorder.includes(id))];
+    const prev = new Map(pinned);
+    reorder = null; pinned.clear(); setStopOrder(ids, false, prev);
+  }
+  // 重排模式：已點的站照點的順序，剩下的接著排最順
+  async function finishOptimized() {
+    const picked = new Map(reorder.map((id, i) => [id, i + 1])), prev = new Map(pinned);
+    waitBar();
+    const ids = await orderAround(picked);
+    if (!ids) return;
+    reorder = null; pinned.clear(); setStopOrder(ids, false, prev);
+  }
+  function pickPin(p) {
+    const ids = p.stops.map(s => s.id);
+    if (reorder.includes(ids[0])) return;
+    reorder.push(...ids); // 同一位置的多站一起排，維持原本先後
+    if (routePins.every(q => reorder.includes(q.stops[0].id))) finishReorder(); else renderReorder();
+  }
+  function undoPick() {
+    const id = reorder[reorder.length - 1], p = routePins.find(q => q.stops.some(s => s.id === id));
+    reorder.length -= p.stops.length; renderReorder();
+  }
+  function undoOrder() {
+    const u = orderUndo.pop(); if (!u) return;
+    pinned.clear(); u.pins.forEach((pos, id) => pinned.set(id, pos));
+    setStopOrder(u.ids, true);
+  }
+  function pinIcon(text, cls) { return L.divIcon({ className: 'rm-wrap', html: `<div class="rm-pin ${cls}">${text}</div>`, iconSize: [28, 28] }); }
+  function pinText(ns) { return ns.length > 4 ? `${ns.slice(0, 3).join('・')}…共${ns.length}站` : ns.join('・'); }
+  function renderReorder() {
+    const path = [[DEPOT_LAT, DEPOT_LNG]];
+    reorder.forEach(id => path.push(routePins.find(q => q.stops.some(s => s.id === id)).coord));
+    routePins.forEach(p => {
+      const i = reorder.indexOf(p.stops[0].id);
+      p.marker.setIcon(i < 0 ? pinIcon(p.stops.length > 1 ? `${p.stops.length} 站` : '？', 'wait') : pinIcon(pinText(p.stops.map((s, j) => i + j + 1)), 'picked'));
+    });
+    if (routeLine) routeLine.setLatLngs(path).setStyle({ dashArray: '8 8' });
+    renderOrderBar();
+  }
+  function renderOrderBar() {
+    const bar = document.getElementById('routeOrderBar'); bar.replaceChildren();
+    const btn = (text, fn, cls, off) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.onclick = fn; b.className = cls || ''; b.disabled = !!off; bar.appendChild(b); };
+    if (reorder) {
+      const s = document.createElement('span'); s.setAttribute('role', 'status');
+      s.textContent = `請點第 ${reorder.length + 1} 站的圖釘（已排 ${reorder.length}／${lastSorted.length}）`;
+      bar.appendChild(s);
+      btn('退一步', undoPick, '', !reorder.length);
+      btn('取消', cancelReorder);
+      btn('其餘照原順序', finishReorder, '', !reorder.length);
+      btn('其餘排最順', finishOptimized, 'main', !reorder.length);
+    } else if (routePins.length > 1) {
+      btn('🔢 在地圖上重排順序', startReorder);
+      while (orderUndo.length && !sameStops(orderUndo[orderUndo.length - 1].ids)) orderUndo.pop(); // 增減過站的舊順序不能再復原
+      if (orderUndo.length) btn('↩ 復原順序', undoOrder);
+      if (pinned.size) btn('取消全部固定', () => { pinned.clear(); drawRouteMap(); });
+    }
+  }
+
   async function drawRouteMap() {
     const box = document.getElementById('routeMapBox');
     if (!window.L) { box.style.display = 'none'; return; } // 地圖程式載不到就不顯示，不影響排路線
     box.style.display = '';
     const seq = ++routeMapSeq;
     if (!routeMap) {
-      routeMap = L.map('routeMap', { scrollWheelZoom: false, maxZoom: 19 }).setView([DEPOT_LAT, DEPOT_LNG], 11);
+      routeMap = L.map('routeMap', { maxZoom: 19 }).setView([DEPOT_LAT, DEPOT_LNG], 11);
       if (window.addBaseMap) addBaseMap(routeMap);
       else L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(routeMap);
       new ResizeObserver(fitRouteMap).observe(document.getElementById('routeMap')); // 切換分頁或轉向後重新對齊
     }
+    reorder = null; routePins = []; routeMap.closePopup();
+    // 拖曳清單或增減站之後，固定的位置以目前的順序為準
+    [...pinned.keys()].forEach(id => { const i = lastSorted.findIndex(c => c.id === id); if (i < 0) pinned.delete(id); else pinned.set(id, i + 1); });
     if (routeLayer) routeLayer.remove();
     routeLayer = L.layerGroup().addTo(routeMap);
 
@@ -2754,23 +2942,34 @@
       if (geoExact[c.address] === null) rough.push(`${i + 1}. ${c.name}`);
       const k = coord.join(',');
       if (!pins.has(k)) pins.set(k, { coord, stops: [] });
-      pins.get(k).stops.push({ n: i + 1, name: c.name });
+      pins.get(k).stops.push({ n: i + 1, id: c.id, name: c.name });
       const last = path[path.length - 1];
       if (last[0] !== coord[0] || last[1] !== coord[1]) path.push(coord);
     });
     path.push(depot);
 
-    const pin = (coord, text, lines, cls) => {
-      const el = document.createElement('div'); el.className = 'rm-pop';
-      lines.forEach(s => { const d = document.createElement('div'); d.textContent = s; el.appendChild(d); });
-      L.marker(coord, { icon: L.divIcon({ className: 'rm-wrap', html: `<div class="rm-pin ${cls}">${text}</div>`, iconSize: [28, 28] }), title: lines.join('、'), zIndexOffset: cls ? 1000 : 0 })
-        .bindPopup(el).addTo(routeLayer);
-    };
-    pin(depot, '公司', ['出發／回程：龍台貿易有限公司'], 'depot');
+    const popup = (coord, el) => L.popup({ offset: [0, -8], minWidth: 190 }).setLatLng(coord).setContent(el).openOn(routeMap);
+    const div = text => { const d = document.createElement('div'); d.textContent = text; return d; };
+    L.marker(depot, { icon: pinIcon('公司', 'depot'), title: '出發／回程：龍台貿易有限公司', zIndexOffset: 1000 }).addTo(routeLayer)
+      .on('click', () => { if (!reorder) { const el = div('出發／回程：龍台貿易有限公司'); el.className = 'rm-pop'; popup(depot, el); } });
     pins.forEach(p => {
-      const ns = p.stops.map(s => s.n);
-      pin(p.coord, ns.length > 4 ? `${ns.slice(0, 3).join('・')}…共${ns.length}站` : ns.join('・'), p.stops.map(s => `${s.n}. ${s.name}`), '');
+      p.marker = L.marker(p.coord, { icon: p.stops.some(s => pinned.has(s.id)) ? pinIcon('📌' + pinText(p.stops.map(s => s.n)), 'picked') : pinIcon(pinText(p.stops.map(s => s.n)), ''), title: p.stops.map(s => `${s.n}. ${s.name}`).join('、') }).addTo(routeLayer)
+        .on('click', () => {
+          if (reorder) return pickPin(p);
+          const el = document.createElement('div'); el.className = 'rm-pop';
+          p.stops.forEach(s => {
+            const row = document.createElement('label'), sel = document.createElement('select'), last = lastSorted.length;
+            lastSorted.forEach((_, k) => sel.add(new Option(`第 ${k + 1} 站${k + 1 === last ? '（最後）' : ''}`, k + 1, false, k + 1 === s.n)));
+            row.append(div(s.name), sel); el.appendChild(row);
+            const add = (text, fn, cls) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'rm-first ' + cls; b.textContent = text; b.onclick = e => { e.stopPropagation(); fn(); }; el.appendChild(b); };
+            add('📌 固定這一站，其他排最順', () => pinStop(s.id, +sel.value), '');
+            if (pinned.has(s.id)) add('取消固定', () => unpinStop(s.id), 'plain');
+          });
+          popup(p.coord, el);
+        });
+      routePins.push(p);
     });
+    renderOrderBar();
     const showNote = () => {
       document.getElementById('routeMapNote').textContent = [
         googleDown ? '⚠️ Google 暫時無法使用，部分位置、順序或里程改用備用方式計算。' : '',
@@ -2780,19 +2979,21 @@
     };
     showNote();
     routeBounds = L.latLngBounds(path);
-    fitRouteMap();
+    const fitKey = [...pins.keys()].sort().join(';'); // 只改順序時保留目前的縮放和位置
+    if (fitKey !== routeFitKey || !routeMap.getSize().x) { routeFitKey = fitKey; fitRouteMap(); }
 
     // 先畫虛線直線，查到實際道路後換成實線
-    const line = L.polyline(path, { color: '#1d4ed8', weight: 4, opacity: 0.75, dashArray: '8 8' }).addTo(routeLayer);
+    const line = routeLine = L.polyline(path, { color: '#1d4ed8', weight: 4, opacity: 0.75, dashArray: '8 8' }).addTo(routeLayer);
     if (path.length < 3) return;
     const g = await primeRoute(lastSorted);
     if (seq !== routeMapSeq) return;
     showNote();
+    if (reorder) return; // 正在重排，不要蓋掉預覽線
     if (g) { line.setLatLngs(g.line).setStyle({ dashArray: null }); return; }
     try {
       const res = await fetch('https://router.project-osrm.org/route/v1/driving/' + path.map(p => p[1] + ',' + p[0]).join(';') + '?overview=full&geometries=geojson');
       const data = await res.json();
-      if (seq !== routeMapSeq || data.code !== 'Ok') return;
+      if (seq !== routeMapSeq || reorder || data.code !== 'Ok') return;
       line.setLatLngs(data.routes[0].geometry.coordinates.map(p => [p[1], p[0]])).setStyle({ dashArray: null });
     } catch (e) { console.warn('路線地圖：查不到實際道路，維持直線', e); }
   }
@@ -2871,6 +3072,7 @@
       if (idx !== -1) {
         routeHistory[idx].stops = lastSorted.map(c=>stopRec(c));
         routeHistory[idx].segments = lastSegments;
+        routeHistory[idx].totalKm = routeTotalKm(lastSorted, returnDist);
         saveHist();
       }
     }
@@ -2950,6 +3152,7 @@
       if (idx !== -1) {
         routeHistory[idx].stops = lastSorted.map(c=>stopRec(c));
         routeHistory[idx].segments = lastSegments;
+        routeHistory[idx].totalKm = routeTotalKm(lastSorted, returnDist);
         saveHist();
       }
     }
