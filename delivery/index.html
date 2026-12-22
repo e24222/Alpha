@@ -56,8 +56,9 @@
   .pend-note{font-size:12px;color:var(--muted);margin-top:6px;line-height:1.6;}
   .pd-pin{flex:none;display:flex;align-items:center;justify-content:center;height:28px;min-width:28px;width:max-content!important;padding:0 7px;border-radius:14px;background:#475569;color:#fff;border:2px solid #fff;font-size:12px;font-weight:700;white-space:nowrap;box-shadow:0 1px 5px rgba(0,0,0,.5);cursor:pointer;}
   .pd-pin.on{background:var(--accent);color:#000;}
-  .pend-btn{font:inherit;font-size:13px;font-weight:700;background:transparent;border:1px solid var(--accent);color:var(--accent);border-radius:8px;cursor:pointer;padding:6px 10px;white-space:nowrap;flex-shrink:0;}
-  .pend-btn.on{background:var(--accent);color:#000;}
+  .steps{display:flex;gap:8px;margin-bottom:16px;}
+  .steps button{flex:1;font:inherit;font-size:15px;font-weight:700;padding:12px 8px;border-radius:10px;border:1px solid var(--border);background:var(--surface);color:var(--muted);cursor:pointer;}
+  .steps button[aria-selected=true]{background:var(--accent);border-color:var(--accent);color:#000;}
   .pend-tag{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:6px;background:rgba(245,166,35,.15);color:var(--accent);font-size:11px;font-weight:700;vertical-align:middle;}
   .pend-filter{font:inherit;font-size:13px;font-weight:700;padding:5px 10px;border-radius:8px;border:1px solid var(--border);background:transparent;color:var(--muted);cursor:pointer;margin-right:6px;}
   .pend-filter.on{border-color:var(--accent);color:var(--accent);}
@@ -401,340 +402,35 @@
       <button class="back-btn" onclick="backToHistory()">🕘 返回歷史紀錄</button>
     </div>
     <div id="selectSection" style="display: block;">
-      <div class="delivery-date-bar">
-        📅 送貨日期
-        <input type="date" id="deliveryDateInput">
+      <div class="steps" role="tablist">
+        <button type="button" id="stepTab1" role="tab" onclick="setStep(1)">① 挑待送客戶</button>
+        <button type="button" id="stepTab2" role="tab" onclick="setStep(2)">② 地圖選這趟要送的</button>
       </div>
-      <div id="pendBox">
-        <div class="pend-head"><span>📍 待送客戶 <b id="pendNum">0</b> 家</span><span><button type="button" onclick="selectAllPending(true)">全選</button><button type="button" onclick="selectAllPending(false)">清除選擇</button></span></div>
-        <div id="pendMap"></div>
-        <div class="pend-note" id="pendNote"></div>
+      <div id="step1">
+        <div class="search-bar">
+          <span class="icon">🔍</span>
+          <input type="text" id="searchInput" placeholder="輸入客戶編號按 Enter 加入待送，或搜尋名稱" oninput="renderList()" onkeydown="handleSearchKey(event)">
+        </div>
+        <div class="selected-count">
+          <span>待送 <strong id="pendCount">0</strong> 家</span>
+          <span><button class="pend-filter" id="pendFilter" onclick="toggleOnlyPending()">只看待送</button><button class="clear-btn" onclick="clearPending()">全部移出</button></span>
+        </div>
+        <div class="customer-list" id="customerList"></div>
+        <button class="route-btn" id="nextBtn" onclick="setStep(2)">下一步：在地圖上選要送的</button>
       </div>
-      <div class="search-bar">
-        <span class="icon">🔍</span>
-        <input type="text" id="searchInput" placeholder="輸入客戶編號按 Enter 打勾，或搜尋名稱" oninput="renderList()" onkeydown="handleSearchKey(event)">
+      <div id="step2" style="display:none">
+        <div class="delivery-date-bar">
+          📅 送貨日期
+          <input type="date" id="deliveryDateInput">
+        </div>
+        <div id="pendBox">
+          <div class="pend-head"><span>待送 <b id="pendNum">0</b> 家，這趟選 <b id="selectedNum">0</b> 家</span><span><button type="button" onclick="selectAllPending(true)">全選</button><button type="button" onclick="selectAllPending(false)">清除選擇</button></span></div>
+          <div id="pendMap"></div>
+          <div class="pend-note" id="pendNote"></div>
+        </div>
+        <div class="customer-list" id="pendList"></div>
+        <button class="route-btn" id="routeBtn" onclick="showRoute()">🗺️ 排列今日路線</button>
       </div>
-      <div class="selected-count">
-        <span>已選 <strong id="selectedNum">10</strong> 家客戶</span>
-        <span><button class="pend-filter" id="pendFilter" onclick="toggleOnlyPending()">只看待送</button><button class="clear-btn" onclick="clearSelected()">全部取消</button></span>
-      </div>
-      <div class="customer-list" id="customerList">
-        <div class="customer-item " onclick="toggleSelect(&#39;17769993456670.011147364464104026&#39;)">
-          <div class="checkbox"></div>
-          <div class="cust-code">006</div>
-          <div class="cust-info">
-            <div class="cust-name">信德儀器有限公司</div>
-            <div class="cust-addr">台北市中正區羅斯福路3段240巷7弄4-1號</div>
-          </div>
-          <button class="priority-btn " onclick="event.stopPropagation();togglePriority(&#39;17769993456670.011147364464104026&#39;)" title="優先送">⭐</button>
-        </div>
-        <div class="customer-item " onclick="toggleSelect(&#39;1777443005718&#39;)">
-          <div class="checkbox"></div>
-          <div class="cust-code">026</div>
-          <div class="cust-info">
-            <div class="cust-name">(德記)德揚儀器有限公司</div>
-            <div class="cust-addr">新北市樹林區俊英街172巷12號1F</div>
-          </div>
-          <button class="priority-btn " onclick="event.stopPropagation();togglePriority(&#39;1777443005718&#39;)" title="優先送">⭐</button>
-        </div>
-        <div class="customer-item " onclick="toggleSelect(&#39;1777259681332&#39;)">
-          <div class="checkbox"></div>
-          <div class="cust-code">074</div>
-          <div class="cust-info">
-            <div class="cust-name">上美儀器有限公司</div>
-            <div class="cust-addr">彰化縣員林市中山路二段301號</div>
-          </div>
-          <button class="priority-btn " onclick="event.stopPropagation();togglePriority(&#39;1777259681332&#39;)" title="優先送">⭐</button>
-        </div>
-        <div class="customer-item " onclick="toggleSelect(&#39;17769993456680.017947337819429587&#39;)">
-          <div class="checkbox"></div>
-          <div class="cust-code">075</div>
-          <div class="cust-info">
-            <div class="cust-name">(伸球)展茂貿易有限公司</div>
-            <div class="cust-addr">台中市南區復新街55號</div>
-          </div>
-          <button class="priority-btn " onclick="event.stopPropagation();togglePriority(&#39;17769993456680.017947337819429587&#39;)" title="優先送">⭐</button>
-        </div>
-        <div class="customer-item " onclick="toggleSelect(&#39;1777442816632&#39;)">
-          <div class="checkbox"></div>
-          <div class="cust-code">085</div>
-          <div class="cust-info">
-            <div class="cust-name">新新儀器股份有限公司</div>
-            <div class="cust-addr">台北市大同區環河北路2段283號</div>
-          </div>
-          <button class="priority-btn " onclick="event.stopPropagation();togglePriority(&#39;1777442816632&#39;)" title="優先送">⭐</button>
-        </div>
-        <div class="customer-item " onclick="toggleSelect(&#39;17769993456670.015296453012662359&#39;)">
-          <div class="checkbox"></div>
-          <div class="cust-code">110</div>
-          <div class="cust-info">
-            <div class="cust-name">(永吉)承濱實業有限公司</div>
-            <div class="cust-addr">新北市三重區三陽路45號1F</div>
-          </div>
-          <button class="priority-btn " onclick="event.stopPropagation();togglePriority(&#39;17769993456670.015296453012662359&#39;)" title="優先送">⭐</button>
-        </div>
-        <div class="customer-item selected" onclick="toggleSelect(&#39;1777360973510&#39;)">
-          <div class="checkbox">✓</div>
-          <div class="cust-code">116</div>
-          <div class="cust-info">
-            <div class="cust-name">詠欣有限公司</div>
-            <div class="cust-addr">新竹市北區東大路三段298號</div>
-          </div>
-          <button class="priority-btn " onclick="event.stopPropagation();togglePriority(&#39;1777360973510&#39;)" title="優先送">⭐</button>
-        </div>
-        <div class="customer-item " onclick="toggleSelect(&#39;17769993456670.16724052360164499&#39;)">
-          <div class="checkbox"></div>
-          <div class="cust-code">229</div>
-          <div class="cust-info">
-            <div class="cust-name">信安儀器有限公司</div>
-            <div class="cust-addr">台北市中正區羅斯福路3段244巷10弄6-1號</div>
-          </div>
-          <button class="priority-btn " onclick="event.stopPropagation();togglePriority(&#39;17769993456670.16724052360164499&#39;)" title="優先送">⭐</button>
-        </div>
-        <div class="customer-item selected" onclick="toggleSelect(&#39;1777355297914&#39;)">
-          <div class="checkbox">✓</div>
-          <div class="cust-code">238</div>
-          <div class="cust-info">
-            <div class="cust-name">伯新科技股份有限公司</div>
-            <div class="cust-addr">新竹市光華二街108巷16-7號</div>
-          </div>
-          <button class="priority-btn " onclick="event.stopPropagation();togglePriority(&#39;1777355297914&#39;)" title="優先送">⭐</button>
-        </div>
-        <div class="customer-item " onclick="toggleSelect(&#39;17769993456670.9193196216448934&#39;)">
-          <div class="checkbox"></div>
-          <div class="cust-code">260</div>
-          <div class="cust-info">
-            <div class="cust-name">慧眾生物科技有限公司</div>
-            <div class="cust-addr">新北市中和區橋和路85號3F</div>
-          </div>
-          <button class="priority-btn " onclick="event.stopPropagation();togglePriority(&#39;17769993456670.9193196216448934&#39;)" title="優先送">⭐</button>
-        </div>
-        <div class="customer-item " onclick="toggleSelect(&#39;1777442849703&#39;)">
-          <div class="checkbox"></div>
-          <div class="cust-code">268</div>
-          <div class="cust-info">
-            <div class="cust-name">國宜有限公司</div>
-            <div class="cust-addr">新北市蘆洲區中正路243巷7弄28號1F</div>
-          </div>
-          <button class="priority-btn " onclick="event.stopPropagation();togglePriority(&#39;1777442849703&#39;)" title="優先送">⭐</button>
-        </div>
-        <div class="customer-item " onclick="toggleSelect(&#39;1777259694781&#39;)">
-          <div class="checkbox"></div>
-          <div class="cust-code">325</div>
-          <div class="cust-info">
-            <div class="cust-name">亞璟科技有限公司</div>
-            <div class="cust-addr">台中市西區建國北路三段17號</div>
-          </div>
-          <button class="priority-btn " onclick="event.stopPropagation();togglePriority(&#39;1777259694781&#39;)" title="優先送">⭐</button>
-        </div>
-        <div class="customer-item " onclick="toggleSelect(&#39;17769993456670.031546935501290174&#39;)">
-          <div class="checkbox"></div>
-          <div class="cust-code">348</div>
-          <div class="cust-info">
-            <div class="cust-name">台灣現用股份有限公司</div>
-            <div class="cust-addr">台北市內湖區新明路143巷8號1樓</div>
-          </div>
-          <button class="priority-btn " onclick="event.stopPropagation();togglePriority(&#39;17769993456670.031546935501290174&#39;)" title="優先送">⭐</button>
-        </div>
-        <div class="customer-item selected" onclick="toggleSelect(&#39;1777355249968&#39;)">
-          <div class="checkbox">✓</div>
-          <div class="cust-code">383</div>
-          <div class="cust-info">
-            <div class="cust-name">宗城儀器商行</div>
-            <div class="cust-addr">新竹市建功一路51巷20號2樓</div>
-          </div>
-          <button class="priority-btn " onclick="event.stopPropagation();togglePriority(&#39;1777355249968&#39;)" title="優先送">⭐</button>
-        </div>
-        <div class="customer-item " onclick="toggleSelect(&#39;17769993456680.2818970028149611&#39;)">
-          <div class="checkbox"></div>
-          <div class="cust-code">397</div>
-          <div class="cust-info">
-            <div class="cust-name">拜爾碁特科技股份有限公司</div>
-            <div class="cust-addr">苗栗縣頭份鎮幼英街20號</div>
-          </div>
-          <button class="priority-btn " onclick="event.stopPropagation();togglePriority(&#39;17769993456680.2818970028149611&#39;)" title="優先送">⭐</button>
-        </div>
-        <div class="customer-item " onclick="toggleSelect(&#39;1777442888965&#39;)">
-          <div class="checkbox"></div>
-          <div class="cust-code">462</div>
-          <div class="cust-info">
-            <div class="cust-name">昱昌材料科技股份有限公司</div>
-            <div class="cust-addr">桃園市平鎮區太平東路2號</div>
-          </div>
-          <button class="priority-btn " onclick="event.stopPropagation();togglePriority(&#39;1777442888965&#39;)" title="優先送">⭐</button>
-        </div>
-        <div class="customer-item " onclick="toggleSelect(&#39;17769993456670.8833847098835632&#39;)">
-          <div class="checkbox"></div>
-          <div class="cust-code">540</div>
-          <div class="cust-info">
-            <div class="cust-name">力鈞生物科技有限公司</div>
-            <div class="cust-addr">台北市中山區吉林路245號5樓</div>
-          </div>
-          <button class="priority-btn " onclick="event.stopPropagation();togglePriority(&#39;17769993456670.8833847098835632&#39;)" title="優先送">⭐</button>
-        </div>
-        <div class="customer-item selected" onclick="toggleSelect(&#39;1777360052859&#39;)">
-          <div class="checkbox">✓</div>
-          <div class="cust-code">563</div>
-          <div class="cust-info">
-            <div class="cust-name">上展玻璃儀器商行</div>
-            <div class="cust-addr">新竹市東區經國路１段398巷15號</div>
-          </div>
-          <button class="priority-btn " onclick="event.stopPropagation();togglePriority(&#39;1777360052859&#39;)" title="優先送">⭐</button>
-        </div>
-        <div class="customer-item " onclick="toggleSelect(&#39;17769993456670.035110481045239283&#39;)">
-          <div class="checkbox"></div>
-          <div class="cust-code">594</div>
-          <div class="cust-info">
-            <div class="cust-name">盟基生物科技股份有限公司</div>
-            <div class="cust-addr">新北市汐止區新台五路一段75號13樓之4</div>
-          </div>
-          <button class="priority-btn " onclick="event.stopPropagation();togglePriority(&#39;17769993456670.035110481045239283&#39;)" title="優先送">⭐</button>
-        </div>
-        <div class="customer-item " onclick="toggleSelect(&#39;1777442973046&#39;)">
-          <div class="checkbox"></div>
-          <div class="cust-code">600</div>
-          <div class="cust-info">
-            <div class="cust-name">冠揚生物科技有限公司</div>
-            <div class="cust-addr">新北市中和區連城路451號1樓</div>
-          </div>
-          <button class="priority-btn " onclick="event.stopPropagation();togglePriority(&#39;1777442973046&#39;)" title="優先送">⭐</button>
-        </div>
-        <div class="customer-item " onclick="toggleSelect(&#39;17769993456670.9574898407089889&#39;)">
-          <div class="checkbox"></div>
-          <div class="cust-code">669</div>
-          <div class="cust-info">
-            <div class="cust-name">尉徠生物科技有限公司</div>
-            <div class="cust-addr">桃園市桃園區春日路1348號</div>
-          </div>
-          <button class="priority-btn " onclick="event.stopPropagation();togglePriority(&#39;17769993456670.9574898407089889&#39;)" title="優先送">⭐</button>
-        </div>
-        <div class="customer-item " onclick="toggleSelect(&#39;1777258637594&#39;)">
-          <div class="checkbox"></div>
-          <div class="cust-code">674</div>
-          <div class="cust-info">
-            <div class="cust-name">建順儀器有限公司</div>
-            <div class="cust-addr">代送</div>
-          </div>
-          <button class="priority-btn " onclick="event.stopPropagation();togglePriority(&#39;1777258637594&#39;)" title="優先送">⭐</button>
-        </div>
-        <div class="customer-item " onclick="toggleSelect(&#39;17769993456680.4078213116955376&#39;)">
-          <div class="checkbox"></div>
-          <div class="cust-code">737</div>
-          <div class="cust-info">
-            <div class="cust-name">德怡科技有限公司</div>
-            <div class="cust-addr">苗栗縣竹南鎮工業路198號</div>
-          </div>
-          <button class="priority-btn " onclick="event.stopPropagation();togglePriority(&#39;17769993456680.4078213116955376&#39;)" title="優先送">⭐</button>
-        </div>
-        <div class="customer-item selected" onclick="toggleSelect(&#39;1777355316469&#39;)">
-          <div class="checkbox">✓</div>
-          <div class="cust-code">766</div>
-          <div class="cust-info">
-            <div class="cust-name">明亮儀器有限公司</div>
-            <div class="cust-addr">新竹市和平路6巷42號</div>
-          </div>
-          <button class="priority-btn " onclick="event.stopPropagation();togglePriority(&#39;1777355316469&#39;)" title="優先送">⭐</button>
-        </div>
-        <div class="customer-item " onclick="toggleSelect(&#39;1777016392660&#39;)">
-          <div class="checkbox"></div>
-          <div class="cust-code">798</div>
-          <div class="cust-info">
-            <div class="cust-name">勢得科研股份有限公司</div>
-            <div class="cust-addr">桃園市龜山區陳厝坑路997巷27號</div>
-          </div>
-          <button class="priority-btn " onclick="event.stopPropagation();togglePriority(&#39;1777016392660&#39;)" title="優先送">⭐</button>
-        </div>
-        <div class="customer-item " onclick="toggleSelect(&#39;17769993456670.5168646982351172&#39;)">
-          <div class="checkbox"></div>
-          <div class="cust-code">892</div>
-          <div class="cust-info">
-            <div class="cust-name">田祐國際有限公司</div>
-            <div class="cust-addr">新北市三重區永福街46巷15弄2號</div>
-          </div>
-          <button class="priority-btn " onclick="event.stopPropagation();togglePriority(&#39;17769993456670.5168646982351172&#39;)" title="優先送">⭐</button>
-        </div>
-        <div class="customer-item selected" onclick="toggleSelect(&#39;1777355425570&#39;)">
-          <div class="checkbox">✓</div>
-          <div class="cust-code">902</div>
-          <div class="cust-info">
-            <div class="cust-name">立亨國際有限公司</div>
-            <div class="cust-addr">新竹市香山區香北路268號1樓</div>
-          </div>
-          <button class="priority-btn " onclick="event.stopPropagation();togglePriority(&#39;1777355425570&#39;)" title="優先送">⭐</button>
-        </div>
-        <div class="customer-item " onclick="toggleSelect(&#39;1777259736338&#39;)">
-          <div class="checkbox"></div>
-          <div class="cust-code">999</div>
-          <div class="cust-info">
-            <div class="cust-name">聖美塑膠工廠</div>
-            <div class="cust-addr">彰化縣和美鎮德美路594巷47號</div>
-          </div>
-          <button class="priority-btn " onclick="event.stopPropagation();togglePriority(&#39;1777259736338&#39;)" title="優先送">⭐</button>
-        </div>
-        <div class="customer-item " onclick="toggleSelect(&#39;1777514046603&#39;)">
-          <div class="checkbox"></div>
-          <div class="cust-code">代寄01</div>
-          <div class="cust-info">
-            <div class="cust-name">望隼</div>
-            <div class="cust-addr">苗栗縣竹南鎮公義里友義路66號</div>
-          </div>
-          <button class="priority-btn " onclick="event.stopPropagation();togglePriority(&#39;1777514046603&#39;)" title="優先送">⭐</button>
-        </div>
-        <div class="customer-item selected" onclick="toggleSelect(&#39;17769993456680.28687538987637806&#39;)">
-          <div class="checkbox">✓</div>
-          <div class="cust-code">A1302</div>
-          <div class="cust-info">
-            <div class="cust-name">國立清華大學-鄭惠春老師</div>
-            <div class="cust-addr">新竹市東區光復路二段101號 生命科學二館5樓517室</div>
-          </div>
-          <button class="priority-btn " onclick="event.stopPropagation();togglePriority(&#39;17769993456680.28687538987637806&#39;)" title="優先送">⭐</button>
-        </div>
-        <div class="customer-item " onclick="toggleSelect(&#39;1777442926207&#39;)">
-          <div class="checkbox"></div>
-          <div class="cust-code">A3007</div>
-          <div class="cust-info">
-            <div class="cust-name">佳格食品股份有限公司(中壢)</div>
-            <div class="cust-addr">桃園市中壢區吉林路13號</div>
-          </div>
-          <button class="priority-btn " onclick="event.stopPropagation();togglePriority(&#39;1777442926207&#39;)" title="優先送">⭐</button>
-        </div>
-        <div class="customer-item selected" onclick="toggleSelect(&#39;17769993456680.8180470695102519&#39;)">
-          <div class="checkbox">✓</div>
-          <div class="cust-code">A5014</div>
-          <div class="cust-info">
-            <div class="cust-name">中國化學製藥股份有限公司(新豐廠)</div>
-            <div class="cust-addr">新竹縣新豐鄉上坑村二鄰坑子口182-1號</div>
-          </div>
-          <button class="priority-btn " onclick="event.stopPropagation();togglePriority(&#39;17769993456680.8180470695102519&#39;)" title="優先送">⭐</button>
-        </div>
-        <div class="customer-item " onclick="toggleSelect(&#39;17769993456680.8472427601478607&#39;)">
-          <div class="checkbox"></div>
-          <div class="cust-code">A5036</div>
-          <div class="cust-info">
-            <div class="cust-name">益邦製藥股份有限公司</div>
-            <div class="cust-addr">苗栗縣竹南鎮科東三路1號</div>
-          </div>
-          <button class="priority-btn " onclick="event.stopPropagation();togglePriority(&#39;17769993456680.8472427601478607&#39;)" title="優先送">⭐</button>
-        </div>
-        <div class="customer-item selected" onclick="toggleSelect(&#39;1777355275666&#39;)">
-          <div class="checkbox">✓</div>
-          <div class="cust-code">A9029</div>
-          <div class="cust-info">
-            <div class="cust-name">恩揚生物科技股份有限公司</div>
-            <div class="cust-addr">新竹縣關西鎮東安里13鄰糞箕窩1之7號</div>
-          </div>
-          <button class="priority-btn " onclick="event.stopPropagation();togglePriority(&#39;1777355275666&#39;)" title="優先送">⭐</button>
-        </div>
-        <div class="customer-item selected" onclick="toggleSelect(&#39;1777356768680&#39;)">
-          <div class="checkbox">✓</div>
-          <div class="cust-code">Z005</div>
-          <div class="cust-info">
-            <div class="cust-name">傅太太</div>
-            <div class="cust-addr">桃園市楊梅區民有路一段198號</div>
-          </div>
-          <button class="priority-btn " onclick="event.stopPropagation();togglePriority(&#39;1777356768680&#39;)" title="優先送">⭐</button>
-        </div></div>
-      <button class="route-btn" id="routeBtn" onclick="showRoute()">🗺️ 排列今日路線</button>
     </div>
   </div>
 
@@ -1607,7 +1303,7 @@
     document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
     document.getElementById('page-'+tab).classList.add('active');
     if (tab==='manage') renderManage();
-    if (tab==='today') { renderList(); drawPendMap(); }
+    if (tab==='today') setStep(pendStep);
     if (tab==='history') { renderHistory(); ensureHist(); }
     if (tab==='analytics') { renderAnalytics(); ensureHist().then(function(){ if (document.getElementById('page-analytics').classList.contains('active')) renderAnalytics(); }); }
     updateFloatBtn();
@@ -1618,7 +1314,10 @@
     if (!fb) return;
     const onToday = document.getElementById('page-today').classList.contains('active');
     const hasRoute = document.getElementById('resultSection').classList.contains('show');
-    fb.style.display = (onToday && !hasRoute && selected.size > 0) ? 'block' : 'none';
+    const n = pendStep === 1 ? pendingIds().length : selected.size, b = fb.querySelector('button');
+    fb.style.display = (onToday && !hasRoute && n > 0) ? 'block' : 'none';
+    b.textContent = pendStep === 1 ? `下一步：到地圖選（${n} 家）` : `🗺️ 排列今日路線（${n} 家）`;
+    b.onclick = () => pendStep === 1 ? setStep(2) : showRoute();
   }
 
   function parseRecordDate(r) {
@@ -2066,51 +1765,65 @@
   // ── 今日送貨 ──
   let priority = new Set(); // 優先送的客戶
 
-  function renderList() {
-    const q = document.getElementById('searchInput').value.toLowerCase();
-    const list = document.getElementById('customerList');
-    const filtered = customers.filter(c => (c.name.toLowerCase().includes(q) || c.code.toLowerCase().includes(q)) && (!onlyPending || pending[c.id]))
-      .sort((a,b) => (!!pending[b.id] - !!pending[a.id]) || a.code.localeCompare(b.code, 'zh-TW', {numeric:true})); // 待送的排前面
-    if (filtered.length === 0) {
-      list.innerHTML = `<div class="empty-state"><div class="icon">👥</div><p>${customers.length===0?'還沒有客戶資料<br>請到「客戶管理」新增':onlyPending&&!q?'目前沒有待送客戶<br>按「只看待送」回到全部客戶，再按「＋待送」加入':'找不到符合的客戶'}</p></div>`;
-    } else {
-      list.innerHTML = filtered.map(c => `
-        <div class="customer-item ${selected.has(c.id)?'selected':''}" onclick="toggleSelect('${c.id}')">
-          <div class="checkbox">${selected.has(c.id)?'✓':''}</div>
+  // 步驟 1：勾選＝加入待送；步驟 2：從待送裡選這趟要送的
+  let pendStep = 1;
+  function setStep(n) {
+    pendStep = n;
+    document.getElementById('step1').style.display = n === 1 ? '' : 'none';
+    document.getElementById('step2').style.display = n === 2 ? '' : 'none';
+    [1, 2].forEach(k => document.getElementById('stepTab' + k).setAttribute('aria-selected', k === n));
+    renderList(); updateFloatBtn();
+    if (n === 2) drawPendMap();
+  }
+  function customerRow(c, on, click, extra) {
+    return `
+        <div class="customer-item ${on?'selected':''}" onclick="${click}('${c.id}')">
+          <div class="checkbox">${on?'✓':''}</div>
           <div class="cust-code">${c.code}</div>
           <div class="cust-info">
             <div class="cust-name">${c.name}${pending[c.id] && pendDays(c.id) ? `<span class="pend-tag">已等${pendDays(c.id)}</span>` : ''}</div>
             <div class="cust-addr">${c.address}</div>
-          </div>
-          <button class="pend-btn ${pending[c.id]?'on':''}" onclick="event.stopPropagation();togglePending('${c.id}')" title="${pending[c.id]?'按一下移出待送':'加入待送地圖'}">${pending[c.id]?'✓ 待送':'＋待送'}</button>
-          <button class="priority-btn ${priority.has(c.id)?'on':''}" onclick="event.stopPropagation();togglePriority('${c.id}')" title="優先送">⭐</button>
-        </div>`).join('');
-    }
+          </div>${extra || ''}
+        </div>`;
+  }
+  function renderList() {
+    const q = document.getElementById('searchInput').value.toLowerCase();
+    const byCode = (a,b) => a.code.localeCompare(b.code, 'zh-TW', {numeric:true});
+    const waiting = customers.filter(c => pending[c.id]).sort(byCode), n = waiting.length;
+    const filtered = customers.filter(c => (c.name.toLowerCase().includes(q) || c.code.toLowerCase().includes(q)) && (!onlyPending || pending[c.id])).sort(byCode);
+    const empty = text => `<div class="empty-state"><div class="icon">👥</div><p>${text}</p></div>`;
+    document.getElementById('customerList').innerHTML = filtered.length
+      ? filtered.map(c => customerRow(c, !!pending[c.id], 'togglePending')).join('')
+      : empty(customers.length===0 ? '還沒有客戶資料<br>請到「客戶管理」新增' : onlyPending && !q ? '目前沒有待送客戶<br>再按一次「只看待送」回到全部客戶' : '找不到符合的客戶');
+    document.getElementById('pendList').innerHTML = n
+      ? waiting.map(c => customerRow(c, selected.has(c.id), 'toggleSelect', `
+          <button class="priority-btn ${priority.has(c.id)?'on':''}" onclick="event.stopPropagation();togglePriority('${c.id}')" title="優先送">⭐</button>`)).join('')
+      : empty('還沒有待送客戶<br>請先到「① 挑待送客戶」勾選');
+    document.getElementById('pendCount').textContent = n;
+    document.getElementById('pendNum').textContent = n;
     document.getElementById('selectedNum').textContent = selected.size;
     document.getElementById('pendFilter').classList.toggle('on', onlyPending);
+    const next = document.getElementById('nextBtn'), route = document.getElementById('routeBtn');
+    next.disabled = !n; next.textContent = n ? `下一步：在地圖上選要送的（待送 ${n} 家）` : '請先勾選待送客戶';
+    route.disabled = selected.size === 0; route.textContent = selected.size ? `🗺️ 排列今日路線（${selected.size} 家）` : '請先點地圖選要送的客戶';
     updatePendIcons();
-    document.getElementById('routeBtn').disabled = selected.size === 0;
   }
 
   function togglePriority(id) {
-    if (priority.has(id)) priority.delete(id); else priority.add(id);
-    renderList();
+    if (priority.has(id)) priority.delete(id); else { priority.add(id); selected.add(id); } // 優先送的一定要在這趟裡
+    renderList(); updateFloatBtn();
   }
 
   function handleSearchKey(e) {
     if (e.key !== 'Enter') return;
     const q = document.getElementById('searchInput').value.trim().toLowerCase();
     if (!q) return;
-    const exact = customers.find(c => c.code.toLowerCase() === q);
-    if (exact) {
-      if (selected.has(exact.id)) selected.delete(exact.id); else selected.add(exact.id);
-      document.getElementById('searchInput').value = ''; renderList(); return;
-    }
     const filtered = customers.filter(c => c.code.toLowerCase().includes(q) || c.name.toLowerCase().includes(q));
-    if (filtered.length === 1) {
-      if (selected.has(filtered[0].id)) selected.delete(filtered[0].id); else selected.add(filtered[0].id);
-      document.getElementById('searchInput').value = ''; renderList();
-    }
+    const hit = customers.find(c => c.code.toLowerCase() === q) || (filtered.length === 1 ? filtered[0] : null);
+    if (!hit) return;
+    document.getElementById('searchInput').value = '';
+    togglePending(hit.id);
+    showToast(`${pending[hit.id] ? '加入待送' : '移出待送'}：${hit.name}`);
   }
 
   // ── 待送客戶：手動加入，排路線後自動移除，沒送的留到隔天 ──
@@ -2120,7 +1833,7 @@
   const pendSync = Fb.map('delivery_pending', {
     read: function(){ return pending; },
     write: function(m){ pending = m || {}; localStorage.setItem('delivery_pending', JSON.stringify(pending)); },
-    onChange: function(){ renderList(); drawPendMap(); }
+    onChange: function(){ [...selected].forEach(id => { if (!pending[id] && !editingHistoryId) { selected.delete(id); priority.delete(id); } }); renderList(); updateFloatBtn(); drawPendMap(); }
   });
   function savePending() { localStorage.setItem('delivery_pending', JSON.stringify(pending)); pendSync.push(); }
   function pendDays(id) {
@@ -2128,8 +1841,13 @@
     return d >= 1 ? ` ${d} 天` : '';
   }
   function togglePending(id) {
-    if (pending[id]) { delete pending[id]; selected.delete(id); } else pending[id] = { since: Date.now() };
-    savePending(); renderList(); updateFloatBtn(); drawPendMap();
+    if (pending[id]) { delete pending[id]; selected.delete(id); priority.delete(id); } else pending[id] = { since: Date.now() };
+    savePending(); renderList(); updateFloatBtn();
+  }
+  function clearPending() {
+    const ids = pendingIds();
+    if (!ids.length || !confirm(`確定把 ${ids.length} 家全部移出待送？之前沒送完的也會一起移除。`)) return;
+    pending = {}; selected.clear(); priority.clear(); savePending(); renderList(); updateFloatBtn();
   }
   function toggleOnlyPending() { onlyPending = !onlyPending; renderList(); }
   function pendingIds() { return Object.keys(pending).filter(id => customers.some(c => c.id === id)); }
@@ -2158,11 +1876,11 @@
   }
   async function drawPendMap() {
     const box = document.getElementById('pendBox'), ids = pendingIds(), note = document.getElementById('pendNote');
-    document.getElementById('pendNum').textContent = ids.length;
+    if (pendStep !== 2) return; // 到第 2 步才查位置、畫地圖
     const mapEl = document.getElementById('pendMap');
     if (!ids.length || !window.L) {
       mapEl.style.display = 'none';
-      note.textContent = window.L ? '還沒有待送客戶。在下方客戶清單按「＋待送」，就會出現在地圖上。' : '';
+      note.textContent = '';
       return;
     }
     mapEl.style.display = '';
@@ -2190,13 +1908,13 @@
       m.setIcon(pendIcon(m.ids, m.codes));
       m.on('click', () => { // 同一位置的幾家一起選或一起取消
         const on = m.ids.every(id => selected.has(id));
-        m.ids.forEach(id => on ? selected.delete(id) : selected.add(id));
+        m.ids.forEach(id => { if (on) { selected.delete(id); priority.delete(id); } else selected.add(id); });
         renderList(); updateFloatBtn();
         showToast(`${on ? '取消' : '選擇'}：${g.cs.map(c => c.name).join('、')}`);
       });
       m.addTo(pendLayer); pendMarkers.push(m);
     });
-    note.textContent = '點圖釘選擇要送的客戶（橘色＝已選），選好後按最下方「排列今日路線」，排好的客戶會從地圖移除。'
+    note.textContent = '點圖釘選這趟要送的客戶（橘色＝已選），也可以在下方清單勾選。排好路線後，這些客戶會從地圖移除，沒選的留著下次送。'
       + (lost.length ? ` 找不到位置、未標示：${lost.join('、')}（可在清單中勾選）` : '');
     pendFitKey = pendFitKey === [...groups.keys()].sort().join(';') ? pendFitKey : '';
     fitPend(false, [...groups.keys()].sort().join(';'));
@@ -2208,8 +1926,7 @@
     pendMap.fitBounds(L.latLngBounds([[DEPOT_LAT, DEPOT_LNG], ...pendMarkers.map(m => m.getLatLng())]), { padding: [30, 30], maxZoom: 14, animate: false });
   }
 
-  function toggleSelect(id) { if(selected.has(id)) selected.delete(id); else selected.add(id); renderList(); updateFloatBtn(); }
-  function clearSelected() { selected.clear(); priority.clear(); renderList(); }
+  function toggleSelect(id) { if(selected.has(id)) { selected.delete(id); priority.delete(id); } else selected.add(id); renderList(); updateFloatBtn(); }
 
   function extractDistrict(addr) {
     const m = addr.match(/(.{2,3}[市縣])(.{2,3}[鄉鎮市區])/);
@@ -2630,7 +2347,6 @@
 
     // 顯示 loading 狀態
     const routeBtn = document.getElementById('routeBtn');
-    const origBtnText = routeBtn ? routeBtn.textContent : '';
     if (routeBtn) { routeBtn.textContent = '⏳ 查詢路線中...'; routeBtn.disabled = true; }
 
     const priorityList = chosen.filter(c => priority.has(c.id));
@@ -2765,7 +2481,7 @@
     }
 
     // 還原按鈕狀態
-    if (routeBtn) { routeBtn.textContent = origBtnText; routeBtn.disabled = selected.size === 0; }
+    if (routeBtn) { renderList(); }
 
     document.getElementById('selectSection').style.display='none';
     document.getElementById('resultSection').classList.add('show');
@@ -3313,7 +3029,7 @@
     // 從路線畫面返回時清掉勾選（剛排好的已移出待送、歷史紀錄的是舊路線），免得被排進下一趟
     if (editingHistoryId) { selected.clear(); priority.clear(); renderList(); }
     editingHistoryId = null;
-    setTimeout(drawPendMap, 0);
+    setTimeout(() => setStep(pendingIds().length ? 2 : 1), 0);
     stopBoxes = {};
     document.getElementById('boxCount').value = '';
     document.getElementById('selectSection').style.display='block';
@@ -3322,6 +3038,7 @@
   }
 
   function backToHistory() {
+    selected.clear(); priority.clear(); // 離開路線就清掉勾選，免得被排進下一趟
     editingHistoryId = null;
     stopBoxes = {};
     document.getElementById('boxCount').value = '';
