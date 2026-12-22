@@ -47,14 +47,20 @@
   .selected-count{background:var(--surface);border-radius:10px;padding:12px 16px;margin-bottom:12px;display:flex;align-items:center;justify-content:space-between;border:1px solid var(--border);}
   .selected-count span{font-size:14px;color:var(--muted);}
   .selected-count strong{color:var(--accent);font-family:'Space Mono',monospace;}
-  #pendBox{margin-bottom:16px;}
-  .pend-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;font-weight:700;font-size:15px;}
+  /* 選客戶的地圖比頁面欄寬更寬，盡量用滿視窗 */
+  #pendBox{margin:0 calc((100% - min(1500px,96vw))/2) 16px;}
+  #pendBox.full{position:fixed;inset:0;z-index:1000;margin:0;height:100dvh;display:flex;flex-direction:column;background:var(--bg);padding:10px 12px calc(8px + env(safe-area-inset-bottom));}
+  #pendBox.full #pendMap{flex:1;min-height:0;height:auto;}
+  #pendBox.full .pend-note{display:none;}
+  .pend-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;font-weight:700;font-size:15px;}
   .pend-head b{color:var(--accent);font-family:'Space Mono',monospace;}
   .pend-head button{font:inherit;font-size:13px;font-weight:700;padding:6px 12px;border-radius:8px;border:1px solid var(--border);background:var(--surface);color:var(--text);cursor:pointer;margin-left:6px;}
-  #pendMap{height:360px;border-radius:12px;border:1px solid var(--border);background:#cbd5e1;position:relative;z-index:0;isolation:isolate;user-select:none;-webkit-user-select:none;}
-  @media(max-width:600px){#pendMap{height:300px;}}
+  .pend-head button.main{background:var(--accent);border-color:var(--accent);color:#000;font-size:15px;padding:9px 16px;}
+  .pend-head button:disabled{opacity:.4;cursor:default;}
+  #pendMap{height:max(440px,calc(100dvh - 320px));border-radius:12px;border:1px solid var(--border);background:#cbd5e1;position:relative;z-index:0;isolation:isolate;user-select:none;-webkit-user-select:none;}
+  @media(max-width:600px){#pendMap{height:62dvh;}}
   .pend-note{font-size:12px;color:var(--muted);margin-top:6px;line-height:1.6;}
-  .pd-pin{flex:none;display:flex;align-items:center;justify-content:center;height:28px;min-width:28px;width:max-content!important;padding:0 7px;border-radius:14px;background:#475569;color:#fff;border:2px solid #fff;font-size:12px;font-weight:700;white-space:nowrap;box-shadow:0 1px 5px rgba(0,0,0,.5);cursor:pointer;}
+  .pd-pin{flex:none;display:flex;align-items:center;justify-content:center;height:38px;min-width:38px;width:max-content!important;padding:0 11px;border-radius:19px;background:#1e3a8a;color:#fff;border:3px solid #fff;font-size:16px;font-weight:700;white-space:nowrap;box-shadow:0 1px 5px rgba(0,0,0,.5);cursor:pointer;}
   .pd-pin.on{background:var(--accent);color:#000;}
   .steps{display:flex;gap:8px;margin-bottom:16px;}
   .steps button{flex:1;font:inherit;font-size:15px;font-weight:700;padding:12px 8px;border-radius:10px;border:1px solid var(--border);background:var(--surface);color:var(--muted);cursor:pointer;}
@@ -424,7 +430,7 @@
           <input type="date" id="deliveryDateInput">
         </div>
         <div id="pendBox">
-          <div class="pend-head"><span>待送 <b id="pendNum">0</b> 家，這趟選 <b id="selectedNum">0</b> 家</span><span><button type="button" onclick="selectAllPending(true)">全選</button><button type="button" onclick="selectAllPending(false)">清除選擇</button></span></div>
+          <div class="pend-head"><span>待送 <b id="pendNum">0</b> 家，這趟選 <b id="selectedNum">0</b> 家</span><span><button type="button" onclick="selectAllPending(true)">全選</button><button type="button" onclick="selectAllPending(false)">清除選擇</button><button type="button" class="main" id="routeBtnTop" onclick="setPendFull(false);showRoute()">🗺️ 排列今日路線</button></span></div>
           <div id="pendMap"></div>
           <div class="pend-note" id="pendNote"></div>
         </div>
@@ -1314,10 +1320,10 @@
     if (!fb) return;
     const onToday = document.getElementById('page-today').classList.contains('active');
     const hasRoute = document.getElementById('resultSection').classList.contains('show');
-    const n = pendStep === 1 ? pendingIds().length : selected.size, b = fb.querySelector('button');
-    fb.style.display = (onToday && !hasRoute && n > 0) ? 'block' : 'none';
-    b.textContent = pendStep === 1 ? `下一步：到地圖選（${n} 家）` : `🗺️ 排列今日路線（${n} 家）`;
-    b.onclick = () => pendStep === 1 ? setStep(2) : showRoute();
+    const n = pendingIds().length, b = fb.querySelector('button'); // 只在第 1 步顯示；第 2 步的按鈕在地圖上方，才不會擋到圖釘
+    fb.style.display = (onToday && !hasRoute && pendStep === 1 && n > 0) ? 'block' : 'none';
+    b.textContent = `下一步：到地圖選（${n} 家）`;
+    b.onclick = () => { setStep(2); scrollTo(0, 0); };
   }
 
   function parseRecordDate(r) {
@@ -1806,6 +1812,8 @@
     const next = document.getElementById('nextBtn'), route = document.getElementById('routeBtn');
     next.disabled = !n; next.textContent = n ? `下一步：在地圖上選要送的（待送 ${n} 家）` : '請先勾選待送客戶';
     route.disabled = selected.size === 0; route.textContent = selected.size ? `🗺️ 排列今日路線（${selected.size} 家）` : '請先點地圖選要送的客戶';
+    const top = document.getElementById('routeBtnTop');
+    top.disabled = route.disabled; top.textContent = selected.size ? `🗺️ 排列今日路線（${selected.size} 家）` : '🗺️ 排列今日路線';
     updatePendIcons();
   }
 
@@ -1861,7 +1869,7 @@
   }
   function pendIcon(ids, codes) {
     const on = ids.every(id => selected.has(id));
-    return L.divIcon({ className: 'rm-wrap', html: `<div class="pd-pin ${on ? 'on' : ''}">${on ? '✓ ' : ''}${codes.length > 3 ? codes.slice(0, 2).join('・') + `…共${codes.length}家` : codes.join('・')}</div>`, iconSize: [28, 28] });
+    return L.divIcon({ className: 'rm-wrap', html: `<div class="pd-pin ${on ? 'on' : ''}">${on ? '✓ ' : ''}${codes.length > 3 ? codes.slice(0, 2).join('・') + `…共${codes.length}家` : codes.join('・')}</div>`, iconSize: [38, 38] });
   }
   // 已排進路線的待送客戶移出地圖；記下來，可用「放回待送地圖」復原
   function takeFromPending(ids) {
@@ -1873,6 +1881,16 @@
     pendRemoved = {}; savePending(); drawPendMap(); renderList();
     document.getElementById('pendBackBtn').style.display = 'none';
     showToast(`📍 已把 ${lastSorted.length} 家放回待送地圖`);
+  }
+  let pendFullBtn = null;
+  function setPendFull(on) {
+    const box = document.getElementById('pendBox');
+    if (box.classList.contains('full') === on) return;
+    box.classList.toggle('full', on); document.body.classList.toggle('rm-lock', on);
+    if (pendFullBtn) pendFullBtn.textContent = on ? '✕ 離開全螢幕' : '⛶ 全螢幕';
+    const root = document.documentElement;
+    if (on && root.requestFullscreen) root.requestFullscreen().catch(() => {});
+    if (!on && document.fullscreenElement) document.exitFullscreen().catch(() => {});
   }
   async function drawPendMap() {
     const box = document.getElementById('pendBox'), ids = pendingIds(), note = document.getElementById('pendNote');
@@ -1888,6 +1906,14 @@
       pendMap = L.map('pendMap', { maxZoom: 19 }).setView([DEPOT_LAT, DEPOT_LNG], 10);
       if (window.addBaseMap) addBaseMap(pendMap);
       else L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(pendMap);
+      const ctl = L.control({ position: 'bottomright' });
+      ctl.onAdd = () => {
+        pendFullBtn = document.createElement('button'); pendFullBtn.type = 'button'; pendFullBtn.className = 'rm-full'; pendFullBtn.textContent = '⛶ 全螢幕';
+        pendFullBtn.onclick = () => setPendFull(!document.getElementById('pendBox').classList.contains('full'));
+        L.DomEvent.disableClickPropagation(pendFullBtn);
+        return pendFullBtn;
+      };
+      ctl.addTo(pendMap);
       new ResizeObserver(() => { pendMap.invalidateSize(); if (pendMap.getSize().x) fitPend(true); }).observe(mapEl);
     }
     const list = ids.map(id => customers.find(c => c.id === id));
@@ -2780,8 +2806,8 @@
     if (on && root.requestFullscreen) root.requestFullscreen().catch(() => {});
     if (!on && document.fullscreenElement) document.exitFullscreen().catch(() => {});
   }
-  document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) setMapFull(false); });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') setMapFull(false); });
+  document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) { setMapFull(false); setPendFull(false); } });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') { setMapFull(false); setPendFull(false); } });
 
   async function drawRouteMap() {
     const box = document.getElementById('routeMapBox');
