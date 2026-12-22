@@ -44,6 +44,20 @@
   .selected-count{background:var(--surface);border-radius:10px;padding:12px 16px;margin-bottom:12px;display:flex;align-items:center;justify-content:space-between;border:1px solid var(--border);}
   .selected-count span{font-size:14px;color:var(--muted);}
   .selected-count strong{color:var(--accent);font-family:'Space Mono',monospace;}
+  #pendBox{margin-bottom:16px;}
+  .pend-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;font-weight:700;font-size:15px;}
+  .pend-head b{color:var(--accent);font-family:'Space Mono',monospace;}
+  .pend-head button{font:inherit;font-size:13px;font-weight:700;padding:6px 12px;border-radius:8px;border:1px solid var(--border);background:var(--surface);color:var(--text);cursor:pointer;margin-left:6px;}
+  #pendMap{height:360px;border-radius:12px;border:1px solid var(--border);background:#cbd5e1;position:relative;z-index:0;isolation:isolate;user-select:none;-webkit-user-select:none;}
+  @media(max-width:600px){#pendMap{height:300px;}}
+  .pend-note{font-size:12px;color:var(--muted);margin-top:6px;line-height:1.6;}
+  .pd-pin{flex:none;display:flex;align-items:center;justify-content:center;height:28px;min-width:28px;width:max-content!important;padding:0 7px;border-radius:14px;background:#475569;color:#fff;border:2px solid #fff;font-size:12px;font-weight:700;white-space:nowrap;box-shadow:0 1px 5px rgba(0,0,0,.5);cursor:pointer;}
+  .pd-pin.on{background:var(--accent);color:#000;}
+  .pend-btn{background:transparent;border:none;font-size:16px;cursor:pointer;padding:0 2px;opacity:0.25;flex-shrink:0;}
+  .pend-btn.on{opacity:1;}
+  .pend-tag{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:6px;background:rgba(245,166,35,.15);color:var(--accent);font-size:11px;font-weight:700;vertical-align:middle;}
+  .pend-filter{font:inherit;font-size:13px;font-weight:700;padding:5px 10px;border-radius:8px;border:1px solid var(--border);background:transparent;color:var(--muted);cursor:pointer;margin-right:6px;}
+  .pend-filter.on{border-color:var(--accent);color:var(--accent);}
   .priority-btn{background:transparent;border:none;font-size:16px;cursor:pointer;padding:0 2px;opacity:0.25;transition:opacity 0.15s,transform 0.15s;flex-shrink:0;}
   .priority-btn:hover{opacity:0.6;}
   .priority-btn.on{opacity:1;transform:scale(1.15);}
@@ -380,6 +394,7 @@
       <div style="margin-bottom:10px;">
         <button class="action-btn" id="lineBroadcastBtn" style="width:100%" onclick="sendLineBroadcast()">📢 發送LINE群發</button>
       </div>
+      <button class="back-btn" id="pendBackBtn" style="display:none" onclick="returnRouteToPending()">📍 這次排的客戶放回待送地圖</button>
       <button class="back-btn" onclick="backToHistory()">🕘 返回歷史紀錄</button>
     </div>
     <div id="selectSection" style="display: block;">
@@ -387,13 +402,18 @@
         📅 送貨日期
         <input type="date" id="deliveryDateInput">
       </div>
+      <div id="pendBox">
+        <div class="pend-head"><span>📍 待送客戶 <b id="pendNum">0</b> 家</span><span><button type="button" onclick="selectAllPending(true)">全選</button><button type="button" onclick="selectAllPending(false)">清除選擇</button></span></div>
+        <div id="pendMap"></div>
+        <div class="pend-note" id="pendNote"></div>
+      </div>
       <div class="search-bar">
         <span class="icon">🔍</span>
         <input type="text" id="searchInput" placeholder="輸入客戶編號按 Enter 打勾，或搜尋名稱" oninput="renderList()" onkeydown="handleSearchKey(event)">
       </div>
       <div class="selected-count">
         <span>已選 <strong id="selectedNum">10</strong> 家客戶</span>
-        <button class="clear-btn" onclick="clearSelected()">全部取消</button>
+        <span><button class="pend-filter" id="pendFilter" onclick="toggleOnlyPending()">只看待送</button><button class="clear-btn" onclick="clearSelected()">全部取消</button></span>
       </div>
       <div class="customer-list" id="customerList">
         <div class="customer-item " onclick="toggleSelect(&#39;17769993456670.011147364464104026&#39;)">
@@ -1446,6 +1466,7 @@
   function load() {
     try { customers = JSON.parse(localStorage.getItem('customers_v3') || '[]'); } catch(e) { customers = []; }
     try { routeHistory = JSON.parse(localStorage.getItem('route_history_v2') || '[]'); } catch(e) { routeHistory = []; }
+    try { pending = JSON.parse(localStorage.getItem('delivery_pending') || '{}') || {}; } catch(e) { pending = {}; }
     localStorage.removeItem('delivery_gist_token');   // 舊的 GitHub token 不再使用
     histSynced = readJSON('delivery_hist_synced');
     // 第一次升級：把本機暫存視為「已與雲端一致」，避免把舊暫存整批上傳蓋掉雲端
@@ -1583,7 +1604,7 @@
     document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
     document.getElementById('page-'+tab).classList.add('active');
     if (tab==='manage') renderManage();
-    if (tab==='today') renderList();
+    if (tab==='today') { renderList(); drawPendMap(); }
     if (tab==='history') { renderHistory(); ensureHist(); }
     if (tab==='analytics') { renderAnalytics(); ensureHist().then(function(){ if (document.getElementById('page-analytics').classList.contains('active')) renderAnalytics(); }); }
     updateFloatBtn();
@@ -2045,23 +2066,26 @@
   function renderList() {
     const q = document.getElementById('searchInput').value.toLowerCase();
     const list = document.getElementById('customerList');
-    const filtered = customers.filter(c => c.name.toLowerCase().includes(q) || c.code.toLowerCase().includes(q))
-      .sort((a,b) => a.code.localeCompare(b.code, 'zh-TW', {numeric:true}));
+    const filtered = customers.filter(c => (c.name.toLowerCase().includes(q) || c.code.toLowerCase().includes(q)) && (!onlyPending || pending[c.id]))
+      .sort((a,b) => (!!pending[b.id] - !!pending[a.id]) || a.code.localeCompare(b.code, 'zh-TW', {numeric:true})); // 待送的排前面
     if (filtered.length === 0) {
-      list.innerHTML = `<div class="empty-state"><div class="icon">👥</div><p>${customers.length===0?'還沒有客戶資料<br>請到「客戶管理」新增':'找不到符合的客戶'}</p></div>`;
+      list.innerHTML = `<div class="empty-state"><div class="icon">👥</div><p>${customers.length===0?'還沒有客戶資料<br>請到「客戶管理」新增':onlyPending&&!q?'目前沒有待送客戶<br>按「只看待送」回到全部客戶，再按 📌 加入':'找不到符合的客戶'}</p></div>`;
     } else {
       list.innerHTML = filtered.map(c => `
         <div class="customer-item ${selected.has(c.id)?'selected':''}" onclick="toggleSelect('${c.id}')">
           <div class="checkbox">${selected.has(c.id)?'✓':''}</div>
           <div class="cust-code">${c.code}</div>
           <div class="cust-info">
-            <div class="cust-name">${c.name}</div>
+            <div class="cust-name">${c.name}${pending[c.id] ? `<span class="pend-tag">待送${pendDays(c.id)}</span>` : ''}</div>
             <div class="cust-addr">${c.address}</div>
           </div>
+          <button class="pend-btn ${pending[c.id]?'on':''}" onclick="event.stopPropagation();togglePending('${c.id}')" title="${pending[c.id]?'移出待送':'加入待送'}">📌</button>
           <button class="priority-btn ${priority.has(c.id)?'on':''}" onclick="event.stopPropagation();togglePriority('${c.id}')" title="優先送">⭐</button>
         </div>`).join('');
     }
     document.getElementById('selectedNum').textContent = selected.size;
+    document.getElementById('pendFilter').classList.toggle('on', onlyPending);
+    updatePendIcons();
     document.getElementById('routeBtn').disabled = selected.size === 0;
   }
 
@@ -2084,6 +2108,101 @@
       if (selected.has(filtered[0].id)) selected.delete(filtered[0].id); else selected.add(filtered[0].id);
       document.getElementById('searchInput').value = ''; renderList();
     }
+  }
+
+  // ── 待送客戶：手動加入，排路線後自動移除，沒送的留到隔天 ──
+  // pending：客戶 id -> { since: 加入時間 }，跨裝置同步
+  let pending = {}, onlyPending = false, pendMap = null, pendLayer = null, pendMarkers = [], pendFitKey = '';
+  let pendRemoved = {}, newRouteId = null; // 這次排路線移出的待送（可放回）、這次新增的路線
+  const pendSync = Fb.map('delivery_pending', {
+    read: function(){ return pending; },
+    write: function(m){ pending = m || {}; localStorage.setItem('delivery_pending', JSON.stringify(pending)); },
+    onChange: function(){ renderList(); drawPendMap(); }
+  });
+  function savePending() { localStorage.setItem('delivery_pending', JSON.stringify(pending)); pendSync.push(); }
+  function pendDays(id) {
+    const d = Math.floor((Date.now() - (pending[id] && pending[id].since || Date.now())) / 864e5);
+    return d >= 1 ? ` ${d} 天` : '';
+  }
+  function togglePending(id) {
+    if (pending[id]) { delete pending[id]; selected.delete(id); } else pending[id] = { since: Date.now() };
+    savePending(); renderList(); updateFloatBtn(); drawPendMap();
+  }
+  function toggleOnlyPending() { onlyPending = !onlyPending; renderList(); }
+  function pendingIds() { return Object.keys(pending).filter(id => customers.some(c => c.id === id)); }
+  function selectAllPending(on) {
+    pendingIds().forEach(id => on ? selected.add(id) : selected.delete(id));
+    if (!on) pendingIds().forEach(id => priority.delete(id));
+    renderList(); updateFloatBtn();
+  }
+  function updatePendIcons() {
+    pendMarkers.forEach(m => m.setIcon(pendIcon(m.ids, m.codes)));
+  }
+  function pendIcon(ids, codes) {
+    const on = ids.every(id => selected.has(id));
+    return L.divIcon({ className: 'rm-wrap', html: `<div class="pd-pin ${on ? 'on' : ''}">${on ? '✓ ' : ''}${codes.length > 3 ? codes.slice(0, 2).join('・') + `…共${codes.length}家` : codes.join('・')}</div>`, iconSize: [28, 28] });
+  }
+  // 已排進路線的待送客戶移出地圖；記下來，可用「放回待送地圖」復原
+  function takeFromPending(ids) {
+    ids.forEach(id => { if (pending[id]) { pendRemoved[id] = pending[id]; delete pending[id]; } });
+    savePending(); drawPendMap();
+  }
+  function returnRouteToPending() {
+    lastSorted.forEach(c => { pending[c.id] = pendRemoved[c.id] || { since: Date.now() }; });
+    pendRemoved = {}; savePending(); drawPendMap(); renderList();
+    document.getElementById('pendBackBtn').style.display = 'none';
+    showToast(`📍 已把 ${lastSorted.length} 家放回待送地圖`);
+  }
+  async function drawPendMap() {
+    const box = document.getElementById('pendBox'), ids = pendingIds(), note = document.getElementById('pendNote');
+    document.getElementById('pendNum').textContent = ids.length;
+    const mapEl = document.getElementById('pendMap');
+    if (!ids.length || !window.L) {
+      mapEl.style.display = 'none';
+      note.textContent = window.L ? '還沒有待送客戶。在下方客戶清單按 📌 加入，就會出現在地圖上。' : '';
+      return;
+    }
+    mapEl.style.display = '';
+    if (!pendMap) {
+      pendMap = L.map('pendMap', { maxZoom: 19 }).setView([DEPOT_LAT, DEPOT_LNG], 10);
+      if (window.addBaseMap) addBaseMap(pendMap);
+      else L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(pendMap);
+      new ResizeObserver(() => { pendMap.invalidateSize(); if (pendMap.getSize().x) fitPend(true); }).observe(mapEl);
+    }
+    const list = ids.map(id => customers.find(c => c.id === id));
+    await ensureCoords(list.map(c => c.address)); // 查過的地址會記住，不重複計次
+    if (pendingIds().join() !== ids.join()) return; // 期間又有變動，交給下一次重畫
+    if (pendLayer) pendLayer.remove();
+    pendLayer = L.layerGroup().addTo(pendMap); pendMarkers = [];
+    L.marker([DEPOT_LAT, DEPOT_LNG], { icon: pinIcon('公司', 'depot'), title: '龍台貿易有限公司', interactive: false }).addTo(pendLayer);
+    const groups = new Map(), lost = [];
+    list.forEach(c => {
+      const at = getCoordFromAddress(c.address);
+      if (!at) { lost.push(c.name); return; }
+      const k = at.join(','); if (!groups.has(k)) groups.set(k, { at, cs: [] }); groups.get(k).cs.push(c);
+    });
+    groups.forEach(g => {
+      const m = L.marker(g.at, { title: g.cs.map(c => `${c.code} ${c.name}${pendDays(c.id) ? '（待送' + pendDays(c.id) + '）' : ''}`).join('\n') });
+      m.ids = g.cs.map(c => c.id); m.codes = g.cs.map(c => c.code);
+      m.setIcon(pendIcon(m.ids, m.codes));
+      m.on('click', () => { // 同一位置的幾家一起選或一起取消
+        const on = m.ids.every(id => selected.has(id));
+        m.ids.forEach(id => on ? selected.delete(id) : selected.add(id));
+        renderList(); updateFloatBtn();
+        showToast(`${on ? '取消' : '選擇'}：${g.cs.map(c => c.name).join('、')}`);
+      });
+      m.addTo(pendLayer); pendMarkers.push(m);
+    });
+    note.textContent = '點圖釘選擇要送的客戶（橘色＝已選），選好後按最下方「排列今日路線」，排好的客戶會從地圖移除。'
+      + (lost.length ? ` 找不到位置、未標示：${lost.join('、')}（可在清單中勾選）` : '');
+    pendFitKey = pendFitKey === [...groups.keys()].sort().join(';') ? pendFitKey : '';
+    fitPend(false, [...groups.keys()].sort().join(';'));
+  }
+  function fitPend(force, key) {
+    if (!pendMap || !pendMarkers.length || !pendMap.getSize().x) return;
+    if (!force && key === pendFitKey) return; // 只是選取變化，不要跳動畫面
+    if (key) pendFitKey = key;
+    pendMap.fitBounds(L.latLngBounds([[DEPOT_LAT, DEPOT_LNG], ...pendMarkers.map(m => m.getLatLng())]), { padding: [30, 30], maxZoom: 14, animate: false });
   }
 
   function toggleSelect(id) { if(selected.has(id)) selected.delete(id); else selected.add(id); renderList(); updateFloatBtn(); }
@@ -2628,6 +2747,8 @@
       if (histPage !== 0) { routeHistory = readHistCache(); histPage = 0; histCursors = []; }
       routeHistory.unshift(newRecord);
       editingHistoryId = newRecord.id; // 之後若再編輯就更新這筆
+      newRouteId = newRecord.id; pendRemoved = {};
+      takeFromPending(sorted.map(c => c.id));
       saveHist();
     } else if (editingHistoryId) {
       // 編輯中 → 更新既有那筆歷史
@@ -2645,6 +2766,7 @@
 
     document.getElementById('selectSection').style.display='none';
     document.getElementById('resultSection').classList.add('show');
+    document.getElementById('pendBackBtn').style.display = editingHistoryId && editingHistoryId === newRouteId && Object.keys(pendRemoved).length ? '' : 'none';
     updateFloatBtn();
     showRouteTotal(sorted, returnDistOSRM);
     drawRouteMap(); // 要等結果區顯示後才畫，地圖才量得到大小
@@ -3035,6 +3157,7 @@
     selected.delete(id);
     priority.delete(id);
     delete stopBoxes[id];
+    if (editingHistoryId && editingHistoryId === newRouteId && pendRemoved[id]) { pending[id] = pendRemoved[id]; delete pendRemoved[id]; savePending(); drawPendMap(); }
     if (selected.size === 0) { backToSelect(); return; }
 
     // 從 lastSorted 移除該站，不重新排序
@@ -3107,6 +3230,7 @@
     const id = sel.value;
     if (!id) return;
     selected.add(id);
+    if (editingHistoryId && editingHistoryId === newRouteId) takeFromPending([id]);
 
     // 直接把新站加到現有路線最後，不重新排序
     const c = customers.find(x => x.id === id);
@@ -3183,7 +3307,10 @@
   }
 
   function backToSelect() {
+    // 從路線畫面返回時清掉勾選（剛排好的已移出待送、歷史紀錄的是舊路線），免得被排進下一趟
+    if (editingHistoryId) { selected.clear(); priority.clear(); renderList(); }
     editingHistoryId = null;
+    setTimeout(drawPendMap, 0);
     stopBoxes = {};
     document.getElementById('boxCount').value = '';
     document.getElementById('selectSection').style.display='block';
@@ -3647,6 +3774,7 @@
 
   load(); renderList();
   custSync.start();
+  pendSync.start();
   switchTab('history'); // 首頁預設顯示「歷史紀錄」，而非客戶管理
 </script>
 
