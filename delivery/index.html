@@ -1834,6 +1834,42 @@
     showToast(`${pending[hit.id] ? '加入待送' : '移出待送'}：${hit.name}`);
   }
 
+  // 圖釘互相疊到時自動錯開，並用線和小圓點標出實際位置。items：[{ marker, real:[緯度,經度] }]，fixed：不能蓋到的點（公司）
+  function spreadPins(map, layer, items, fixed) {
+    if (!map || !layer || !map.getSize().x) return;
+    if (layer._leads) layer.removeLayer(layer._leads);
+    layer._leads = L.layerGroup().addTo(layer);
+    const boxes = items.map(({ marker, real }) => {
+      const el = marker.getElement(), pin = el && el.firstElementChild, p = map.latLngToLayerPoint(real);
+      return { marker, real, x: p.x, y: p.y, ox: p.x, oy: p.y, w: (pin && pin.offsetWidth || 40) + 6, h: (pin && pin.offsetHeight || 30) + 6 };
+    });
+    const f = map.latLngToLayerPoint(fixed), all = [...boxes, { x: f.x, y: f.y, w: 56, h: 34, still: true }];
+    for (let round = 0; round < 200; round++) {
+      let hit = false;
+      for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
+        const a = all[i], b = all[j], dx = b.x - a.x, dy = b.y - a.y;
+        const ovx = (a.w + b.w) / 2 - Math.abs(dx), ovy = (a.h + b.h) / 2 - Math.abs(dy);
+        if (ovx <= 0.5 || ovy <= 0.5) continue;
+        hit = true;
+        // 往重疊較少的方向推開；公司不動，全部由另一方讓開
+        const alongX = ovx < ovy, push = (alongX ? ovx : ovy) / (a.still || b.still ? 1 : 2) + 0.5, s = (alongX ? dx : dy) >= 0 ? 1 : -1;
+        if (!a.still) a[alongX ? 'x' : 'y'] -= s * push;
+        if (!b.still) b[alongX ? 'x' : 'y'] += s * push;
+      }
+      if (!hit) break;
+    }
+    boxes.forEach(b => {
+      const moved = Math.hypot(b.x - b.ox, b.y - b.oy) > 8, at = moved ? map.layerPointToLatLng([b.x, b.y]) : L.latLng(b.real);
+      b.marker.setLatLng(at);
+      if (moved) {
+        L.polyline([b.real, at], { color: '#111827', weight: 2, interactive: false }).addTo(layer._leads);
+        L.circleMarker(b.real, { radius: 5, color: '#fff', weight: 2, fillColor: '#111827', fillOpacity: 1, interactive: false }).addTo(layer._leads);
+      }
+    });
+  }
+  const spreadPend = () => spreadPins(pendMap, pendLayer, pendMarkers.map(m => ({ marker: m, real: m.real })), [DEPOT_LAT, DEPOT_LNG]);
+  const spreadRoute = () => spreadPins(routeMap, routeLayer, routePins.map(p => ({ marker: p.marker, real: p.coord })), [DEPOT_LAT, DEPOT_LNG]);
+
   // ── 待送客戶：手動加入，排路線後自動移除，沒送的留到隔天 ──
   // pending：客戶 id -> { since: 加入時間 }，跨裝置同步
   let pending = {}, onlyPending = false, pendMap = null, pendLayer = null, pendMarkers = [], pendFitKey = '';
@@ -1866,6 +1902,7 @@
   }
   function updatePendIcons() {
     pendMarkers.forEach(m => m.setIcon(pendIcon(m.ids, m.codes)));
+    spreadPend(); // 打勾後圖釘會變寬
   }
   function pendIcon(ids, codes) {
     const on = ids.every(id => selected.has(id));
@@ -1914,7 +1951,8 @@
         return pendFullBtn;
       };
       ctl.addTo(pendMap);
-      new ResizeObserver(() => { pendMap.invalidateSize(); if (pendMap.getSize().x) fitPend(true); }).observe(mapEl);
+      pendMap.on('zoomend', spreadPend);
+      new ResizeObserver(() => { pendMap.invalidateSize(); if (pendMap.getSize().x) { fitPend(true); spreadPend(); } }).observe(mapEl);
     }
     const list = ids.map(id => customers.find(c => c.id === id));
     await ensureCoords(list.map(c => c.address)); // 查過的地址會記住，不重複計次
@@ -1930,7 +1968,7 @@
     });
     groups.forEach(g => {
       const m = L.marker(g.at, { title: g.cs.map(c => `${c.code} ${c.name}${pendDays(c.id) ? '（待送' + pendDays(c.id) + '）' : ''}`).join('\n') });
-      m.ids = g.cs.map(c => c.id); m.codes = g.cs.map(c => c.code);
+      m.real = g.at; m.ids = g.cs.map(c => c.id); m.codes = g.cs.map(c => c.code);
       m.setIcon(pendIcon(m.ids, m.codes));
       m.on('click', () => { // 同一位置的幾家一起選或一起取消
         const on = m.ids.every(id => selected.has(id));
@@ -1944,12 +1982,13 @@
       + (lost.length ? ` 找不到位置、未標示：${lost.join('、')}（可在清單中勾選）` : '');
     pendFitKey = pendFitKey === [...groups.keys()].sort().join(';') ? pendFitKey : '';
     fitPend(false, [...groups.keys()].sort().join(';'));
+    spreadPend();
   }
   function fitPend(force, key) {
     if (!pendMap || !pendMarkers.length || !pendMap.getSize().x) return;
     if (!force && key === pendFitKey) return; // 只是選取變化，不要跳動畫面
     if (key) pendFitKey = key;
-    pendMap.fitBounds(L.latLngBounds([[DEPOT_LAT, DEPOT_LNG], ...pendMarkers.map(m => m.getLatLng())]), { padding: [30, 30], maxZoom: 14, animate: false });
+    pendMap.fitBounds(L.latLngBounds([[DEPOT_LAT, DEPOT_LNG], ...pendMarkers.map(m => m.real)]), { padding: [40, 40], maxZoom: 14, animate: false });
   }
 
   function toggleSelect(id) { if(selected.has(id)) { selected.delete(id); priority.delete(id); } else selected.add(id); renderList(); updateFloatBtn(); }
@@ -2636,7 +2675,7 @@
   let routeMap = null, routeLayer = null, routeBounds = null, routeMapSeq = 0;
   function fitRouteMap() {
     routeMap.invalidateSize();
-    if (routeBounds && routeMap.getSize().x) routeMap.fitBounds(routeBounds, { padding: [36, 36], maxZoom: 14, animate: false });
+    if (routeBounds && routeMap.getSize().x) { routeMap.fitBounds(routeBounds, { padding: [36, 36], maxZoom: 14, animate: false }); spreadRoute(); }
   }
   // ── 在地圖上改送貨順序 ──
   // 兩種方式：點圖釘把某站固定為第幾站，其他站繞著它排最順（可同時固定多站）；或按「重排順序」後依序點圖釘
@@ -2774,6 +2813,7 @@
       p.marker.setIcon(i < 0 ? pinIcon(p.stops.length > 1 ? `${p.stops.length} 站` : '？', 'wait') : pinIcon(pinText(p.stops.map((s, j) => i + j + 1)), 'picked'));
     });
     if (routeLine) routeLine.setLatLngs(path).setStyle({ dashArray: '8 8' });
+    spreadRoute();
     renderOrderBar();
   }
   function renderOrderBar() {
@@ -2826,6 +2866,7 @@
         return fullBtn;
       };
       ctl.addTo(routeMap);
+      routeMap.on('zoomend', spreadRoute);
       new ResizeObserver(fitRouteMap).observe(document.getElementById('routeMap')); // 切換分頁或轉向後重新對齊
     }
     reorder = null; routePins = []; routeMap.closePopup();
@@ -2881,6 +2922,7 @@
     routeBounds = L.latLngBounds(path);
     const fitKey = [...pins.keys()].sort().join(';'); // 只改順序時保留目前的縮放和位置
     if (fitKey !== routeFitKey || !routeMap.getSize().x) { routeFitKey = fitKey; fitRouteMap(); }
+    spreadRoute();
 
     // 先畫虛線直線，查到實際道路後換成實線
     const line = routeLine = L.polyline(path, { color: '#1d4ed8', weight: 4, opacity: 0.75, dashArray: '8 8' }).addTo(routeLayer);
